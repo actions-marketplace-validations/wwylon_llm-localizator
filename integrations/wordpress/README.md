@@ -31,3 +31,11 @@ multi-line strings, and a `.pot` path outside `wp-content` was refused. Security
 escaped output, the token never echoed, loopback-only server address, `.pot` path kept inside `wp-content`.
 The official Plugin Check (with low-severity and experimental checks) reports no errors (2026-12-10). Ready to
 submit to wordpress.org: `readme.txt` is in the plugin folder; build the zip from `llm-localizator/`.
+
+## Posts and pages (0.2.0)
+
+Choose a post, **Send texts** (title, excerpt and each text block go to the namespace `wp-posts` as source strings),
+translate them with `llm-localizator translate`, then **Create translated draft**. The original is not changed, nothing is
+published, code blocks stay as written, and translated HTML is passed through `wp_kses_post`. Needs a project whose
+catalogue allows a new namespace (the WordPress preset does). Tested in a real WordPress on 2026-12-11 with
+hand-written translations.

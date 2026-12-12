@@ -1,0 +1,17 @@
+{
+    "version": "0.6.6",
+    "description": "Translate, validate and scan message catalogues with local or cloud LLMs.",
+    "homepage": "https://llm-localizator.dev/",
+    "license": "MIT",
+    "depends": "python",
+    "url": "https://files.pythonhosted.org/packages/04/7c/43c71acecb0c34d9f1a63baf1fd6b68c73d66a5fb2b1b160ff3226cb6a3e/llm_localizator-0.6.6-py3-none-any.whl",
+    "hash": "a3dfd5805ae73d18828026ae9ca71bb02fd2226ccde33f81a31b64b39af8ee39",
+    "installer": {
+        "script": [
+            "python -m venv \"$dir\venv\"",
+            "& \"$dir\venv\Scripts\python.exe\" -m pip install --quiet \"$dir\$fname\""
+        ]
+    },
+    "bin": "venv\Scripts\llm-localizator.exe",
+    "checkver": { "url": "https://pypi.org/pypi/llm-localizator/json", "jsonpath": "$.info.version" }
+}

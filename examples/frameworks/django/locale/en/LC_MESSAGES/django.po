@@ -1,0 +1,10 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8
+"
+
+msgid "Welcome to your dashboard"
+msgstr ""
+
+msgid "Save changes"
+msgstr ""

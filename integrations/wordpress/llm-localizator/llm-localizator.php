@@ -3,7 +3,7 @@
  * Plugin Name:       LLM Localizator
  * Plugin URI:        https://github.com/wwylon/llm-localizator
  * Description:       Check translation coverage and push theme or plugin strings to your own llm-localizator server running on this computer.
- * Version:           0.1.0
+ * Version:           0.2.0
  * Requires at least: 6.5
  * Requires PHP:      7.4
  * Author:            wwylon
@@ -22,6 +22,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 define( 'LLM_LOCALIZATOR_OPTION', 'llm_localizator_settings' );
+require_once __DIR__ . '/includes/posts.php';
 
 /** Settings with defaults. */
 function llm_localizator_settings() {
@@ -195,6 +196,10 @@ function llm_localizator_handle_post() {
 		return $out;
 	}
 
+	if ( 'send_post' === $action || 'draft_post' === $action ) {
+		return llm_localizator_handle_posts_action( $action );
+	}
+
 	if ( 'push' === $action ) {
 		$pot = realpath( WP_CONTENT_DIR . '/' . ltrim( $s['pot'], '/' ) );
 		$root = realpath( WP_CONTENT_DIR );
@@ -259,6 +264,7 @@ function llm_localizator_page() {
 			<p><?php esc_html_e( 'Write the files WordPress loads (.mo, .l10n.php and the script JSON files) into the project folder:', 'llm-localizator' ); ?></p>
 			<p><button class="button" name="llm_localizator_action" value="compile"><?php esc_html_e( 'Write language files', 'llm-localizator' ); ?></button></p>
 			<p class="description"><?php esc_html_e( 'The same as running llm-localizator compile in a terminal.', 'llm-localizator' ); ?></p>
+			<?php llm_localizator_posts_section(); ?>
 		</form>
 	</div>
 	<?php

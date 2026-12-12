@@ -34,6 +34,8 @@ EXPECTED = {
     "symfony": ("yaml", "Your password was changed successfully.", 2),
     "jekyll": ("yaml", "New posts appear here every Friday morning.", 2),
     "ghost": ("json-flat", "Thanks for reading, see you next week.", 2),
+    "django": ("po", "Your order history appears on this page.", 2),
+    "flask": ("po", "Forgotten passwords can be reset by email.", 2),
 }
 
 

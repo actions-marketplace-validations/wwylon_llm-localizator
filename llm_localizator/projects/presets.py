@@ -76,6 +76,17 @@ PRESETS: dict[str, Preset] = {p.name: p for p in (
            "source", (".",), ("t",),
            ("Ghost keys are the English sentences: {{t \"Read more\"}}.",),
            ("assets/built", "node_modules")),
+    Preset("django", "Django", "po", "locale/{locale}/LC_MESSAGES/{namespace}.po",
+           "source", (".",), ("_", "gettext", "gettext_lazy", "ngettext", "pgettext", "trans", "translate"),
+           ("{namespace} is `django` (Python and templates) or `djangojs`. Run `django-admin makemessages` first; "
+            "after translating run `llm-localizator compile` or `django-admin compilemessages`.",
+            "Language folders use Django's names, such as pt_BR."),
+           (".venv", "venv", "node_modules", "staticfiles", "migrations")),
+    Preset("flask", "Flask (Flask-Babel)", "po", "translations/{locale}/LC_MESSAGES/{namespace}.po",
+           "source", (".",), ("_", "gettext", "lazy_gettext", "ngettext", "pgettext"),
+           ("{namespace} is `messages` by default. Create the files with `pybabel extract` and `pybabel init` first; "
+            "after translating run `llm-localizator compile` or `pybabel compile`.",),
+           (".venv", "venv", "node_modules")),
 )}
 
 #: ``detect_framework`` names (from package.json) -> preset name.

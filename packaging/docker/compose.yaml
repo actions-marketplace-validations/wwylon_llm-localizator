@@ -1,0 +1,10 @@
+# The review server, with n8n sharing its network so both talk over 127.0.0.1. Nothing is published to the host.
+services:
+  llm:
+    build: .
+    volumes:
+      - "${PROJECT_DIR:-./project}:/project"
+  n8n:
+    image: n8nio/n8n:latest
+    network_mode: "service:llm"
+    depends_on: [llm]

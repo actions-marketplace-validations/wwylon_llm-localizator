@@ -160,7 +160,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: wwylon/llm-localizator@v0.6.6
+      - uses: wwylon/llm-localizator@v0.6.7
 ```
 
 <div dir="rtl">

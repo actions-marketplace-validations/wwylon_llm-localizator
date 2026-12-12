@@ -1,0 +1,41 @@
+# GitHub Actions: copy to .github/workflows/translate-posts.yml in your blog repository.
+# Needs the repository secret ANTHROPIC_API_KEY. Opens a pull request with the translations; nothing is published
+# until you merge it.
+name: Translate posts
+
+on:
+  push:
+    branches: [main]
+    paths: ["content/en/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency: translate-posts
+
+jobs:
+  translate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install llm_localizator
+      - name: Translate new and changed sections
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: llm-localizator run-documents --config .llm-localize.toml --doc-dir content
+      - name: Open a pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git add content
+          git diff --cached --quiet && exit 0
+          branch=translations/$GITHUB_RUN_ID
+          git switch -c "$branch"
+          git -c user.name="github-actions[bot]" -c user.email="github-actions[bot]@users.noreply.github.com" commit -m "Translate posts"
+          git push origin "$branch"
+          gh pr create --title "Translated posts" --body "Machine translation by llm-localizator. Review before merging."
