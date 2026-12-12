@@ -17,7 +17,7 @@ jobs:
         os: [ubuntu-latest, windows-latest]  # the primary dev host is Windows
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
       - uses: astral-sh/setup-uv@v7
       - name: Install (locked)
         run: uv sync --locked --extra dev --extra hyphens
@@ -29,7 +29,7 @@ jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
       - uses: astral-sh/setup-uv@v7
       - name: Ruff
         run: uvx ruff check llm_localizator tests scripts
@@ -37,7 +37,7 @@ jobs:
   self-validate:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
       - uses: astral-sh/setup-uv@v7
       - name: Install (locked)
         run: uv sync --locked
@@ -54,7 +54,7 @@ jobs:
   self-sync:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
       - uses: astral-sh/setup-uv@v7
       - name: Install (locked)
         run: uv sync --locked
@@ -64,7 +64,7 @@ jobs:
   types:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
       - uses: astral-sh/setup-uv@v7
       - name: Install (locked)
         run: uv sync --locked --extra dev
@@ -76,7 +76,7 @@ jobs:
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
       - uses: astral-sh/setup-uv@v7
       - name: Install (locked)
         run: uv sync --locked --extra dev
@@ -86,7 +86,7 @@ jobs:
   audit:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
       - uses: astral-sh/setup-uv@v7
       - name: Install (locked)
         run: uv sync --locked --extra dev
@@ -98,6 +98,6 @@ jobs:
   module-budgets:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
       - uses: astral-sh/setup-uv@v7
       - run: python scripts/check_module_budgets.py
