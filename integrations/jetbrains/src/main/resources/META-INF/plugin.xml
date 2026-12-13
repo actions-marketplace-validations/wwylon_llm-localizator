@@ -1,0 +1,13 @@
+<idea-plugin>
+    <id>dev.llmlocalizator.idea</id>
+    <name>LLM Localizator</name>
+    <vendor url="https://llm-localizator.dev/">wwylon</vendor>
+    <description><![CDATA[
+        <p>Find hardcoded UI strings, check translations and open the review UI of your own
+        <a href="https://github.com/wwylon/llm-localizator">llm-localizator</a> server. Talks only to this computer.</p>
+    ]]></description>
+    <depends>com.intellij.modules.platform</depends>
+    <extensions defaultExtensionNs="com.intellij">
+        <toolWindow id="LLM Localizator" anchor="right" factoryClass="dev.llmlocalizator.idea.ToolWindow"/>
+    </extensions>
+</idea-plugin>

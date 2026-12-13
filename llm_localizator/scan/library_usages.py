@@ -13,7 +13,9 @@ backreferences and the unused-key check (V41) work for:
 * Hugo templates: ``{{ T "key" }}``, ``{{ i18n "key" }}``;
 * ADR-182: ngx-translate (``'key' | translate``, ``translate.instant``), Lingui (``t`…```, ``<Trans>…</Trans>``),
   Paraglide (``m.key()``), Symfony (``'key'|trans``, ``->trans()``), Jekyll (``site.data.i18n[…].key``), Ghost
-  (``{{t "…"}}``) and WordPress ``_n`` (the singular is the key).
+  (``{{t "…"}}``) and WordPress ``_n`` (the singular is the key);
+* Django and Flask-Babel: ``_()``/``gettext``/``ngettext``/``pgettext`` and their lazy forms in Python, ``{% trans %}``,
+  ``{% translate %}`` and ``{{ _('…') }}`` in templates (the key is the text).
 
 A key with no known namespace is emitted with namespace ``""`` and the full dotted key; the unused-key check compares
 ``namespace.key`` strings, so ``auth.failed`` matches namespace ``auth`` / key ``failed`` and a single-file
@@ -65,6 +67,29 @@ _PARAGLIDE_INDEX = re.compile(r"""(?<![\w$.])m\[\s*["']([^"'\n]+)["']\s*\]\s*\("
 # Jekyll data files: {{ site.data.i18n[page.lang].nav.home }}; Ghost: {{t "Read more"}}.
 _JEKYLL = re.compile(r"""\bsite\.data\.i18n\[[^\]\n]+\]\.([\w.\-]+)""")
 _GHOST = re.compile(r"""\{\{\s*t\s+(?:"((?:\\.|[^"\\])+)"|'((?:\\.|[^'\\])+)')""")
+
+
+_PY_SUFFIXES = (".py",)
+_PY_SIMPLE = re.compile(r"""(?<![\w.])(?:_|gettext|gettext_lazy|gettext_noop|lazy_gettext|ngettext|ngettext_lazy)\(\s*"""
+                        + _PHP_STR)
+_PY_CONTEXT = re.compile(r"""(?<![\w.])(?:pgettext|pgettext_lazy|npgettext)\(\s*""" + _PHP_STR
+                         + r"""\s*,\s*""" + _PHP_STR)
+_DJANGO_TAG = re.compile(r"""\{%-?\s*(?:trans|translate)\s+""" + _PHP_STR)
+_JINJA_CALL = re.compile(r"""(?<![\w.])(?:_|gettext|ngettext)\(\s*""" + _PHP_STR)
+
+
+def _py_usages(lines: list[str]) -> list[tuple[int, str, str]]:
+    out: list[tuple[int, str, str]] = []
+    for lineno, line in enumerate(lines, 1):
+        for m in _PY_SIMPLE.finditer(line):
+            text = _php_text(m.group(1), m.group(2))
+            if text:
+                out.append((lineno, "", text))
+        for m in _PY_CONTEXT.finditer(line):
+            context, text = _php_text(m.group(1), m.group(2)), _php_text(m.group(3), m.group(4))
+            if context and text:
+                out.append((lineno, "", f"{context}\x04{text}"))
+    return out
 
 
 def _php_text(single: str | None, double: str | None) -> str | None:
@@ -138,6 +163,8 @@ def _template_usages(lines: list[str]) -> list[tuple[int, str, str]]:
     out: list[tuple[int, str, str]] = []
     for lineno, line in enumerate(lines, 1):
         out += [(lineno, "", m.group(1)) for m in _HUGO.finditer(line)]
+        for rx in (_DJANGO_TAG, _JINJA_CALL):
+            out += [(lineno, "", text) for m in rx.finditer(line) if (text := _php_text(m.group(1), m.group(2)))]
         out += [(lineno, "", m.group(2)) for m in _NGX_PIPE.finditer(line)]
         out += [(lineno, m.group(3) or "messages", m.group(2)) for m in _TWIG.finditer(line)]
         out += [(lineno, "", m.group(1)) for m in _JEKYLL.finditer(line)]
@@ -149,6 +176,8 @@ def _template_usages(lines: list[str]) -> list[tuple[int, str, str]]:
 def library_usages(rel: str, lines: list[str]) -> list[tuple[int, str, str]]:
     """``(line, namespace, key)`` for every literal key reference in one file."""
     low = rel.lower()
+    if low.endswith(_PY_SUFFIXES):
+        return _py_usages(lines)
     if low.endswith(_PHP_SUFFIXES):
         return _php_usages(lines)
     if low.endswith(_JS_SUFFIXES):

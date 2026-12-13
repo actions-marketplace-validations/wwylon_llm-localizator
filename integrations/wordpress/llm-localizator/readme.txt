@@ -4,7 +4,7 @@ Tags: translation, localization, i18n, pot, developer
 Requires at least: 6.5
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 0.1.0
+Stable tag: 0.2.0
 License: MIT
 License URI: https://opensource.org/licenses/MIT
 
@@ -57,6 +57,9 @@ Not directly. Inside a container, `127.0.0.1` is the container, not your compute
 Only users who can manage options (administrators).
 
 == Changelog ==
+
+= 0.2.0 =
+* Posts and pages: send a post's texts to your server and create a translated draft copy.
 
 = 0.1.0 =
 * First release: coverage, translation checks, pushing `.pot` strings to a local llm-localizator server, and writing the language files.

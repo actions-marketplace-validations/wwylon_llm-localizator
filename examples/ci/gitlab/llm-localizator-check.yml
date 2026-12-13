@@ -1,0 +1,46 @@
+# GitLab CI component: translation and hardcoded-string checks. No model calls.
+# Use it from your .gitlab-ci.yml:
+#   include:
+#     - local: ci/llm-localizator-check.yml   # copy this file there
+#       inputs:
+#         fail-on-hardcoded: true
+spec:
+  inputs:
+    stage:
+      default: test
+    path:
+      description: Folder that contains .llm-localize.toml
+      default: "."
+    package:
+      description: pip install target; pin it, for example llm_localizator==0.6.6
+      default: llm_localizator
+    fail-on-hardcoded:
+      description: Fail the job when the scan reports a high or medium hit
+      type: boolean
+      default: false
+---
+llm-localizator-check:
+  stage: $[[ inputs.stage ]]
+  image: python:3.12-slim
+  variables:
+    LLM_PATH: $[[ inputs.path ]]
+    LLM_PACKAGE: $[[ inputs.package ]]
+    LLM_FAIL_ON_HARDCODED: "$[[ inputs.fail-on-hardcoded ]]"
+  script:
+    - pip install --quiet "$LLM_PACKAGE"
+    - cd "$LLM_PATH"
+    - llm-localizator validate --strict
+    - llm-localizator agent-hardcoded --format json > "$CI_PROJECT_DIR/hardcoded.json"
+    - |
+      python - <<'PY'
+      import json, os, sys
+      data = json.load(open(os.environ["CI_PROJECT_DIR"] + "/hardcoded.json", encoding="utf-8"))
+      hits = data.get("hits") or (data.get("data") or {}).get("hits") or []
+      hits = [h for h in hits if (h.get("confidence") or "high") != "low"]
+      print(f"{len(hits)} high/medium hardcoded string(s); see hardcoded.json")
+      if hits and os.environ["LLM_FAIL_ON_HARDCODED"].lower() == "true":
+          sys.exit(1)
+      PY
+  artifacts:
+    when: always
+    paths: [hardcoded.json]

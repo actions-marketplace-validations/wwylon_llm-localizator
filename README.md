@@ -9,6 +9,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/wwylon/llm-localizator/blob/main/LICENSE)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue.svg)](https://www.python.org/)
 [![PyPI: llm_localizator](https://img.shields.io/pypi/v/llm_localizator.svg)](https://pypi.org/project/llm_localizator/)
+[![wwylon/llm-localizator MCP server](https://glama.ai/mcp/servers/wwylon/llm-localizator/badges/score.svg)](https://glama.ai/mcp/servers/wwylon/llm-localizator)
 
 **Your app, in every language. Reviewed before it ships.**
 
@@ -160,7 +161,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: wwylon/llm-localizator@v0.6.6
+      - uses: wwylon/llm-localizator@v0.6.7
 ```
 
 The repository needs a `.llm-localize.toml` (`llm-localizator init`). The job fails on catalogue errors and

@@ -1,0 +1,10 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8
+"
+
+msgid "Sign in to continue"
+msgstr ""
+
+msgid "Remember me"
+msgstr ""

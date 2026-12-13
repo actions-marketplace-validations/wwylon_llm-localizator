@@ -34,6 +34,7 @@ def unused_keys(
     ``allow`` glob are never reported. A use matches by its full ``namespace.key`` text, so a reference that
     named no namespace (``__('auth.failed')``, ``$t('nav.home')``) still matches namespace ``auth`` / key
     ``failed`` or a single-file catalogue's key ``nav.home`` (ADR-180).
+    A sentence key (it has a space, so it is no dotted path) also matches by itself: gettext's msgid in any domain.
     """
     full = {f"{u_ns}.{u_key}" if u_ns else u_key for u_ns, u_key in used}
     out: list[tuple[str, str]] = []
@@ -41,7 +42,7 @@ def unused_keys(
         for key in catalogue[ns]:
             # Laravel's lang/{locale}.json (namespace "_json") is used by its bare sentence: __('Welcome back').
             bare = not ns or ns == LARAVEL_JSON_NAMESPACE
-            if any((ns, base) in used or (base if bare else f"{ns}.{base}") in full for base in _bases(key)):
+            if any((ns, base) in used or (base if bare or " " in base else f"{ns}.{base}") in full for base in _bases(key)):
                 continue
             if any(key_glob_matches(g, ns, key) for g in allow):
                 continue

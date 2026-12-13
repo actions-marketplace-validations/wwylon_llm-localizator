@@ -21,6 +21,8 @@
 | `symfony` | `translations/{domain}.{locale}.yaml` | `templates`, `src` | `'key'\|trans`, `$translator->trans()` |
 | `jekyll` | `_data/i18n/{locale}.yml` | the site folder | `{{ site.data.i18n[page.lang].key }}` |
 | `ghost` | `locales/{locale}.json` (sentences as keys) | the theme folder | `{{t "Read more"}}` |
+| `django` | `locale/{locale}/LC_MESSAGES/{domain}.po` | the project folder | `_()`, `gettext()`, `{% translate %}`, `{% trans %}` |
+| `flask` | `translations/{locale}/LC_MESSAGES/{domain}.po` (Flask-Babel) | the project folder | `_()`, `gettext()`, `lazy_gettext()` |
 
 For Angular's built-in i18n (XLIFF), use `init --format xliff --path 'src/locale/messages.{locale}.xlf'` instead.
 
@@ -109,6 +111,20 @@ Details and status are in each folder's README (ADR-183).
 
 The two PHP packages only work when PHP runs on the same computer as llm-localizator (LocalWP, MAMP, Herd,
 Valet, `php artisan serve`), not inside Docker. Both ran once in real apps (WordPress, Laravel 13). `@llm-localizator/next` is on npm and `llm-localizator/laravel` on Packagist; the WordPress plugin is waiting for review on wordpress.org.
+
+## Drafts: Symfony, JetBrains, Docker, CI examples
+
+Not yet published to their registries; each folder's README says what was tested.
+
+| What | Where |
+|---|---|
+| Symfony bundle (`llm:status`, `llm:validate`, `llm:translate`) | `integrations/symfony/` |
+| JetBrains IDE plugin | `integrations/jetbrains/` |
+| WordPress posts and pages (plugin 0.2.0) | `integrations/wordpress/` |
+| Translate blog posts in GitHub Actions | `examples/ci/blog/` |
+| GitLab CI component | `examples/ci/gitlab/` |
+| Docker image | `packaging/docker/` |
+| Scoop manifest | `packaging/scoop/` |
 
 ## Code Scanning (SARIF)
 

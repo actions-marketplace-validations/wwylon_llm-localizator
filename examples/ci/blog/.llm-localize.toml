@@ -1,0 +1,26 @@
+[project]
+name = "blog"
+source_locale = "en"
+
+# Interface strings of the theme (optional for translating posts, required by the config).
+[catalog]
+format = "yaml"
+path = "i18n/{locale}.yaml"
+
+[locales]
+targets = ["de", "pl"]
+
+# Posts: content/en/*.md is translated into content/de/*.md and content/pl/*.md.
+[documents]
+dir = "content"
+state_dir = "content/.state"
+
+# A CI runner has no GPU, so use a cloud engine; the monthly limit stops runaway cost.
+[engine]
+id = "claude-haiku"
+
+[privacy]
+allow_cloud = true
+
+[budget]
+monthly_usd = 2.0

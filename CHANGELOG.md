@@ -6,6 +6,22 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.6.7] - 2026-12-12
+
+### Added
+
+- `init --framework django` and `--framework flask`: setup and used-key tracking for Django and Flask-Babel.
+- A Symfony bundle (`integrations/symfony`, on Packagist as `llm-localizator/symfony-bundle`). Drafts, not yet
+  published to their registries: a JetBrains plugin (`integrations/jetbrains`), a Scoop manifest and a Docker image
+  (`packaging/`).
+- WordPress plugin 0.2.0 (on wordpress.org): translate posts and pages into draft copies (ADR-185).
+- CI examples: translate blog posts with a GitHub Action, and a GitLab CI component (`examples/ci/`).
+- A Glama badge in the README and `smithery.yaml` for MCP directories.
+
+### Fixed
+
+- A source-language `.po` with empty `msgstr` now reads the `msgid` as its text, as gettext does.
+
 ## [0.6.6] - 2026-12-11
 
 ### Fixed

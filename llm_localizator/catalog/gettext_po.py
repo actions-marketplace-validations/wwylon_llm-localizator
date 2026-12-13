@@ -340,15 +340,21 @@ class GettextPoCatalog(Catalog):
                 stacklevel=2,
             )
         out: FlatMessages = {}
+        # gettext shows the msgid when msgstr is empty, so in the source language the msgid is the text
+        # (Django and Flask-Babel leave their source .po empty).
+        is_source = locale == self.source_locale
         for e in entries:
             if e.obsolete or (e.msgid == "" and not e.msgctxt):
                 continue  # header and obsolete entries are not translatable content
             if e.msgid_plural is not None:
-                if not any(e.msgstr_plural.values()):
-                    continue
+                forms = e.msgstr_plural
+                if not any(forms.values()):
+                    if not is_source:
+                        continue
+                    forms = {0: e.msgid, 1: e.msgid_plural}
                 branches = {
                     order[i]: printf_placeholder_to_icu(text, "n")
-                    for i, text in sorted(e.msgstr_plural.items())
+                    for i, text in sorted(forms.items())
                     if i < len(order) and text
                 }
                 if branches:
@@ -359,8 +365,8 @@ class GettextPoCatalog(Catalog):
                     # translation.
                     branches = fill_catchall_categories(branches, locale)
                     out[e.key] = build_icu_plural(PluralSet("n", branches))
-            elif e.msgstr:
-                out[e.key] = e.msgstr
+            elif e.msgstr or is_source:
+                out[e.key] = e.msgstr or e.msgid
         return out
 
     def load_entries(self, locale: str, namespace: str | None = None) -> dict[str, Message]:

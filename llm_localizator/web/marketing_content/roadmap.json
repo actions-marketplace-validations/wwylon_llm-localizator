@@ -124,14 +124,14 @@
       "id": "d8-n8n",
       "area": "Distribution",
       "title": "n8n node.",
-      "detail": "Run operations, push source strings and read bundles from n8n workflows against your own local server. Tested in n8n; not yet published to npm.",
-      "status": "in-progress"
+      "detail": "Run operations, push source strings and read bundles from n8n workflows against your own local server. Tested in n8n; published on npm as n8n-nodes-llm-localizator.",
+      "status": "done"
     },
     {
       "id": "d9-framework-presets",
       "area": "Distribution",
       "title": "Framework presets.",
-      "detail": "init --framework sets up a project in one step for 15 libraries: next-intl, react-i18next, vue-i18n, Nuxt, Svelte, Angular (ngx-translate), Lingui, Paraglide, Astro, Laravel, Symfony, WordPress, Hugo, Jekyll and Ghost. The scanner knows each library's translate calls, so already-translated text is not reported and unused keys are found. compile writes the .mo, .l10n.php and script JSON files WordPress loads.",
+      "detail": "init --framework sets up a project in one step for 17 libraries: next-intl, react-i18next, vue-i18n, Nuxt, Svelte, Angular (ngx-translate), Lingui, Paraglide, Astro, Laravel, Symfony, WordPress, Hugo, Jekyll and Ghost, Django, Flask. The scanner knows each library's translate calls, so already-translated text is not reported and unused keys are found. compile writes the .mo, .l10n.php and script JSON files WordPress loads.",
       "status": "done"
     },
     {
@@ -145,8 +145,8 @@
       "id": "d11-next-laravel-wp",
       "area": "Distribution",
       "title": "Next.js, Laravel and WordPress add-ons.",
-      "detail": "A next-intl loader (on npm), artisan commands for Laravel (on Packagist) and a WordPress admin page for coverage and pushing theme strings. The WordPress plugin is waiting for review on wordpress.org.",
-      "status": "partial"
+      "detail": "A next-intl loader (on npm), artisan commands for Laravel (on Packagist) and a WordPress admin page for coverage and pushing theme strings. The WordPress plugin is on wordpress.org.",
+      "status": "done"
     },
     {
       "id": "p1-sarif-lsp",
@@ -286,56 +286,56 @@
       "area": "Product",
       "title": "Django and Flask preset.",
       "detail": "One-step setup for Python web apps, with tracking of their translate calls.",
-      "status": "planned"
+      "status": "done"
     },
     {
       "id": "n2-symfony-bundle",
       "area": "Distribution",
       "title": "Symfony bundle.",
-      "detail": "Status, validate and translate as Symfony console commands, like the Laravel add-on.",
-      "status": "planned"
+      "detail": "Status, validate and translate as Symfony console commands, like the Laravel add-on. Tested in Symfony; on Packagist as llm-localizator/symfony-bundle.",
+      "status": "done"
     },
     {
       "id": "n3-wordpress-posts",
       "area": "Product",
       "title": "WordPress post and page translation.",
-      "detail": "Translate posts and pages, not only theme and plugin strings.",
-      "status": "planned"
+      "detail": "Translate posts and pages, not only theme and plugin strings. In plugin 0.2.0 on wordpress.org; tested in WordPress.",
+      "status": "done"
     },
     {
       "id": "n4-blog-ci",
       "area": "Distribution",
       "title": "CI example for blogs.",
-      "detail": "A GitHub Action that translates Hugo, Jekyll and Astro content.",
-      "status": "planned"
+      "detail": "A GitHub Action that translates Hugo, Jekyll and Astro content. Example in examples/ci/blog; not yet run on GitHub.",
+      "status": "partial"
     },
     {
       "id": "n5-jetbrains",
       "area": "Distribution",
       "title": "JetBrains plugin.",
-      "detail": "The hardcoded-string list and checks in PhpStorm, PyCharm and WebStorm.",
-      "status": "planned"
+      "detail": "The hardcoded-string list and checks in PhpStorm, PyCharm and WebStorm. Builds; not yet run inside an IDE or published.",
+      "status": "in-progress"
     },
     {
       "id": "n6-gitlab-ci",
       "area": "Distribution",
       "title": "GitLab CI component.",
-      "detail": "The same checks as the GitHub Action, for GitLab users.",
-      "status": "planned"
+      "detail": "The same checks as the GitHub Action, for GitLab users. Component file in examples/ci/gitlab; not yet run on a GitLab server.",
+      "status": "partial"
     },
     {
       "id": "n7-os-packages",
       "area": "Distribution",
       "title": "winget, Scoop and AUR packages.",
-      "detail": "Install on Windows and Arch Linux with one command.",
-      "status": "planned"
+      "detail": "Install on Windows and Arch Linux with one command. Scoop manifest and AUR file written, not yet published; winget waits for standalone binaries.",
+      "status": "partial"
     },
     {
       "id": "n8-docker",
       "area": "Distribution",
       "title": "Docker image.",
-      "detail": "Run the review server in a container, for example next to n8n.",
-      "status": "planned"
+      "detail": "Run the review server in a container, for example next to n8n. Dockerfile in packaging/docker; browser access needs Linux; no published image yet.",
+      "status": "partial"
     }
   ]
 }
