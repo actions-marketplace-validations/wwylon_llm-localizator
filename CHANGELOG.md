@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.6.8] - 2026-12-15
+
+### Removed
+
+- The translated READMEs (German, French, Polish, Arabic) and the translated website pages. Their text was never
+  checked by a native speaker, and the Polish text read as a word-for-word translation. The site is English-only;
+  the old `/de/`, `/fr/`, `/pl/` and `/ar/` addresses redirect to the English page. A language comes back only after
+  a native speaker approves it (`plan/positioning-rethink.md`).
+
 ## [0.6.7] - 2026-12-12
 
 ### Added

@@ -25,7 +25,7 @@ from .marketing_sections import (
     shots_section,
 )
 from .marketing_formats import FORMAT_BY_ID, FORMAT_PAGES, format_page_dirs, format_route
-from .static_site import RTL_LOCALES, SITE_LOCALES, StaticSite, seo_head
+from .static_site import RTL_LOCALES, StaticSite, seo_head
 
 #: Language of the page being rendered (set by render_public from StaticSite.locale).
 _PAGE_LOCALE: ContextVar[str] = ContextVar("mkt_page_locale", default="en")
@@ -193,11 +193,11 @@ def _language_links(site: StaticSite | None, current_id: str, *, short: bool = F
     """Links to the same page in the other site languages (export only).
 
     ``short`` is the header form (EN DE …); the footer spells the names out."""
-    if site is None:
+    if site is None or len(site.locales) < 2:
         return ""
     names = {"en": "English", "de": "Deutsch", "fr": "Français", "pl": "Polski", "ar": "العربية"}
     links = []
-    for loc in SITE_LOCALES:
+    for loc in site.locales:
         full = escape(names.get(loc, loc))
         name = loc.upper() if short else full
         if loc == site.locale:
