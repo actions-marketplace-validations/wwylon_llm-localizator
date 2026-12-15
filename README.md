@@ -2,8 +2,6 @@
 
 # llm-localizator
 
-**English** · [Deutsch](https://github.com/wwylon/llm-localizator/blob/main/README.de.md) · [Français](https://github.com/wwylon/llm-localizator/blob/main/README.fr.md) · [Polski](https://github.com/wwylon/llm-localizator/blob/main/README.pl.md) · [العربية](https://github.com/wwylon/llm-localizator/blob/main/README.ar.md)
-
 <!-- mcp-name: io.github.wwylon/llm-localizator -->
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/wwylon/llm-localizator/blob/main/LICENSE)
@@ -161,7 +159,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: wwylon/llm-localizator@v0.6.7
+      - uses: wwylon/llm-localizator@v0.6.8
 ```
 
 The repository needs a `.llm-localize.toml` (`llm-localizator init`). The job fails on catalogue errors and

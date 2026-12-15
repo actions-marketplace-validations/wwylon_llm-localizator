@@ -49,9 +49,12 @@ _SYSTEM_FONTS = (
 )
 
 
-#: Languages the public site is built in: English at the root, each other one under ``/<code>/``.
+#: Every language the site can be built in: English at the root, each other one under ``/<code>/``.
 #: Only UI catalogues a person can read (no pseudo-locale ``en-XX``).
-SITE_LOCALES: tuple[str, ...] = ("en", "de", "fr", "pl", "ar")
+ALL_SITE_LOCALES: tuple[str, ...] = ("en", "de", "fr", "pl", "ar")
+#: Languages the public site is published in. English only since 2026-12-15: the translated text was never
+#: reviewed by a native speaker (plan/positioning-rethink.md, A). A language comes back after human approval.
+SITE_LOCALES: tuple[str, ...] = ("en",)
 RTL_LOCALES = frozenset({"ar"})
 _OG_LOCALE = {"en": "en_US", "de": "de_DE", "fr": "fr_FR", "pl": "pl_PL", "ar": "ar_AR"}
 
@@ -68,6 +71,7 @@ class StaticSite:
     base_path: str = "/"
     site_url: str = DEFAULT_SITE_URL
     locale: str = "en"
+    locales: tuple[str, ...] = SITE_LOCALES
 
     def __post_init__(self) -> None:
         base = "/" + self.base_path.strip("/") + "/"
@@ -75,7 +79,7 @@ class StaticSite:
         object.__setattr__(self, "site_url", self.site_url.rstrip("/"))
 
     def with_locale(self, locale: str) -> "StaticSite":
-        return StaticSite(base_path=self.base_path, site_url=self.site_url, locale=locale)
+        return StaticSite(base_path=self.base_path, site_url=self.site_url, locale=locale, locales=self.locales)
 
     def page_path(self, route_id: str, locale: str | None = None) -> str:
         """Path of a page relative to the base path, in this (or the given) language."""
@@ -122,12 +126,13 @@ def seo_head(
     url = site.absolute(site.page_path(route_id))
     alternates = [
         f'<link rel="alternate" hreflang="{loc}" href="{escape(site.absolute(site.page_path(route_id, loc)))}">'
-        for loc in SITE_LOCALES
-    ]
-    alternates.append(
-        f'<link rel="alternate" hreflang="x-default" '
-        f'href="{escape(site.absolute(site.page_path(route_id, "en")))}">'
-    )
+        for loc in site.locales
+    ] if len(site.locales) > 1 else []
+    if alternates:
+        alternates.append(
+            f'<link rel="alternate" hreflang="x-default" '
+            f'href="{escape(site.absolute(site.page_path(route_id, "en")))}">'
+        )
     image = site.absolute(SOCIAL_IMAGE_PATH)
     ld = {
         "@context": "https://schema.org",
@@ -325,15 +330,25 @@ def build_site(out: Path, site: StaticSite) -> list[Path]:
     for rid, html in pages.items():
         write(PAGE_DIRS[rid] + "index.html", html)
     every_page = dict(pages)
-    for loc in SITE_LOCALES:
+    for loc in site.locales:
         if loc == "en":
             continue
         for rid, html in render_pages(site.with_locale(loc)).items():
             write(locale_dir(loc) + PAGE_DIRS[rid] + "index.html", html)
             every_page[f"{loc}:{rid}"] = html
+    # Old URLs of languages no longer published: redirect to the English page, not indexed.
+    for loc in ALL_SITE_LOCALES:
+        if loc in site.locales:
+            continue
+        for rid in pages:
+            target = site.absolute(site.page_path(rid, "en"))
+            write(locale_dir(loc) + PAGE_DIRS[rid] + "index.html",
+                  '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="robots" content="noindex">'
+                  f'<link rel="canonical" href="{target}"><meta http-equiv="refresh" content="0; url={target}">'
+                  f'<title>Moved</title><a href="{target}">Moved to {target}</a></html>\n')
     write("site.css", slim_css(every_page))
     write("robots.txt", f"User-agent: *\nAllow: /\nSitemap: {site.absolute('sitemap.xml')}\n")
-    write("sitemap.xml", _sitemap(site, list(pages), pages, SITE_LOCALES))
+    write("sitemap.xml", _sitemap(site, list(pages), pages, site.locales))
     # Old brand-named path: a redirect stub that search engines are told not to index.
     new_url = site.absolute(PAGE_DIRS["vs-hosted-tms"])
     write("vs-lokalise/index.html",
