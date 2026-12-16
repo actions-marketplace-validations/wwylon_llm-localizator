@@ -9,7 +9,7 @@ from __future__ import annotations
 import sys
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 from typing import Iterator
 
@@ -32,7 +32,7 @@ def project_mutation_lock(
     cfg,
     *,
     timeout_s: float = _DEFAULT_TIMEOUT_S,
-) -> Iterator[None]:
+) -> AbstractContextManager[None]:
     """Lock file under ``cfg.state_root() / .mutation.lock``."""
     root = cfg.state_root()
     root.mkdir(parents=True, exist_ok=True)

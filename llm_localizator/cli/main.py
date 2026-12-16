@@ -67,6 +67,7 @@ _DIRECT_COMMANDS: dict[str, tuple[str, str]] = {
         "users": ("cmd_users", "run"),
         "workflow": ("cmd_workflow", "run"),
         "suggest": ("cmd_webui_ops", "run_suggest"),
+        "compare": ("cmd_webui_ops", "run_compare"),
         "draft": ("cmd_webui_ops", "run_draft"),
         "source-diff": ("cmd_webui_ops", "run_source_diff"),
         "task": ("cmd_webui_ops", "run_task"),

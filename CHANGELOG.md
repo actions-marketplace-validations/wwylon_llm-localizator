@@ -6,6 +6,44 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.6.9] - 2026-12-15
+
+### Changed
+
+- New positioning in the README, the site and the package descriptions: find untranslated text, draft with the
+  model that fits each kind of text (cloud or local), and a human approves. "Translates on your own GPU" is no longer
+  the main promise; machine translation is described as a draft.
+
+### Added
+
+- `[text_models]`: a model per kind of text, by namespace (or glob) and by collection. It wins over
+  `[locales.models]`; with only cloud models, each kind of text keeps its own model in one run (ADR-186).
+- `[text_types]`: tag a namespace or collection as `ui`, `marketing`, `legal` or `docs`; each kind adds one
+  translation instruction (marketing: idiomatic, not word for word; legal: precise) (ADR-188).
+- `compare`: the same strings through up to five models (cloud or local) side by side, with validator results, a
+  score and a cost estimate for the whole scope; `--html` writes one page. Saves nothing (ADR-187). Also in the web
+  Ops drawer.
+- `improve --instruction "less literal, shorter"`: a reviewer's comment steers the next pass; a valid result that
+  clears the quality cut is kept even when the automatic score does not rise (ADR-189). Also a web field.
+- `[budget] run_usd`: the most one run may spend. A run whose worst-case quote is higher is refused before anything is
+  sent; `estimate-cost` shows the reason (ADR-190).
+- V54 warning "may be word for word": in `marketing` or `docs` text, a longer translation that keeps the source's
+  exact sentences and punctuation order. Language-neutral, a hint for a native reviewer (ADR-191).
+- `metrics --models`: which model people had to edit least, per language and kind of text, with a pick once a model
+  has 20 human-reviewed keys ("no data yet" before that). Agent self-verification does not count (ADR-192).
+- Volunteer review: the offline review page (`export --format review-html`) now has an Approve box per translation,
+  the reviewer's name and a "native speaker" box. A signed ticket (30 days, exact keys) makes each approval a human
+  approval on `import`; forged, expired or changed files are refused. Still no server or link (ADR-193).
+- `i18n/public-text-approvals.json` and a test: a translated README or site language is published only with a
+  recorded native-speaker approval.
+
+### Fixed
+
+- The release translation gate no longer requires website (marketing) texts in languages the website does not
+  publish; it lists them as skipped instead of machine-drafting unreviewed public text.
+- The cloud cost quote now prices the dearest `[text_models]` model of the provider, so a namespace sent to a pricier
+  model is no longer under-quoted against the budget.
+
 ## [0.6.8] - 2026-12-15
 
 ### Removed

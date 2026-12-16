@@ -309,6 +309,11 @@ def _payload(
         )
     batch_item.pivot_locale = pivot_locale or ""
     batch_item.file_note = notes.file_note(item.namespace)
+    text_type = cfg.text_type_for(item.namespace) if hasattr(cfg, "text_type_for") else None
+    if text_type:
+        from .text_types import text_type_note
+
+        batch_item.file_note = " ".join(x for x in (batch_item.file_note, text_type_note(text_type)) if x)
     batch_item.register = notes.register(item.namespace, item.key) or ""
     batch_item.gender = notes.gender(item.namespace, item.key) or ""
     group = notes.group(item.namespace, item.key)

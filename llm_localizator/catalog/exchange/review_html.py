@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 
 from ...projects import ProjectConfig
+from .review_ticket import DEFAULT_DAYS, issue_ticket, secret_dir
 
 __all__ = ["review_html_text"]
 
@@ -34,16 +35,27 @@ textarea.changed{border-color:#3a7d44;background:#f3faf4}
 button{font:inherit;padding:6px 14px;border-radius:4px;border:1px solid #3a7d44;background:#3a7d44;color:#fff;cursor:pointer}
 input[type=search]{font:inherit;padding:5px 8px;min-width:220px}
 #count{color:#555}
+label.inline{display:inline;font-size:13px;color:#333;margin:0 0 0 8px}
+.approve{display:block;font-size:13px;color:#333;margin-top:4px}
 </style></head><body>
 <header><h1>Translation review</h1><input type="search" id="filter" placeholder="Filter keys or text">
+<span id="ticket"><input type="text" id="reviewer" placeholder="Your name" maxlength="60">
+<label class="inline"><input type="checkbox" id="native"> I am a native speaker</label></span>
 <span id="count"></span><button id="save" type="button">Download review file</button></header>
+<p id="expires" class="note" style="padding:0 20px"></p>
 <main id="rows"></main>
 <script type="application/json" id="data">__DATA__</script>
 <script>
 (function () {
   var data = JSON.parse(document.getElementById("data").textContent);
   var edits = {};
+  var approved = {};
+  var current = {};
   var main = document.getElementById("rows");
+  if (!data.ticket) document.getElementById("ticket").hidden = true;
+  else document.getElementById("expires").textContent =
+    "Tick Approve for each translation you checked and find correct. This review file is valid until " +
+    data.ticket.expires.slice(0, 10) + ".";
   function el(tag, cls, text) {
     var n = document.createElement(tag);
     if (cls) n.className = cls;
@@ -52,9 +64,10 @@ input[type=search]{font:inherit;padding:5px 8px;min-width:220px}
   }
   function id(row) { return row.namespace + "\\u0000" + row.key; }
   function paintCount() {
-    var n = 0;
+    var n = 0, a = 0;
     Object.keys(edits).forEach(function (k) { n += Object.keys(edits[k]).length; });
-    document.getElementById("count").textContent = n + " change(s)";
+    Object.keys(approved).forEach(function (k) { a += Object.keys(approved[k]).length; });
+    document.getElementById("count").textContent = n + " change(s)" + (data.ticket ? ", " + a + " approved" : "");
   }
   data.rows.forEach(function (row) {
     var box = el("section", "row");
@@ -69,14 +82,31 @@ input[type=search]{font:inherit;padding:5px 8px;min-width:220px}
       var area = el("textarea");
       area.value = start;
       area.setAttribute("aria-label", row.key + " " + loc);
+      var k = id(row);
+      current[k] = current[k] || {};
+      current[k][loc] = start;
       area.addEventListener("input", function () {
-        var k = id(row);
         edits[k] = edits[k] || {};
+        current[k][loc] = area.value;
         if (area.value === start) delete edits[k][loc]; else edits[k][loc] = area.value;
         area.classList.toggle("changed", area.value !== start);
         paintCount();
       });
       box.appendChild(area);
+      if (data.ticket) {
+        var lab = el("label", "approve");
+        var tick = el("input");
+        tick.type = "checkbox";
+        tick.setAttribute("aria-label", "Approve " + row.key + " " + loc);
+        tick.addEventListener("change", function () {
+          approved[k] = approved[k] || {};
+          if (tick.checked) approved[k][loc] = true; else delete approved[k][loc];
+          paintCount();
+        });
+        lab.appendChild(tick);
+        lab.appendChild(document.createTextNode(" Approve: this " + loc + " text is correct"));
+        box.appendChild(lab);
+      }
     });
     main.appendChild(box);
   });
@@ -87,13 +117,26 @@ input[type=search]{font:inherit;padding:5px 8px;min-width:220px}
     });
   });
   document.getElementById("save").addEventListener("click", function () {
+    var name = document.getElementById("reviewer").value.trim();
+    function picked(row) { return approved[id(row)] ? Object.keys(approved[id(row)]) : []; }
+    if (data.ticket && !name && data.rows.some(function (row) { return picked(row).length; })) {
+      alert("Enter your name first: approvals are recorded with the reviewer's name.");
+      return;
+    }
     var rows = data.rows.filter(function (row) {
-      return edits[id(row)] && Object.keys(edits[id(row)]).length;
+      return (edits[id(row)] && Object.keys(edits[id(row)]).length) || picked(row).length;
     }).map(function (row) {
-      return { namespace: row.namespace, key: row.key, source: row.source, targets: edits[id(row)] };
+      var targets = {};
+      Object.keys(edits[id(row)] || {}).forEach(function (l) { targets[l] = edits[id(row)][l]; });
+      picked(row).forEach(function (l) { targets[l] = current[id(row)][l]; });
+      var out = { namespace: row.namespace, key: row.key, source: row.source, targets: targets };
+      if (picked(row).length) out.approved = picked(row);
+      return out;
     });
     var out = { format: "llm-localizator-handoff", version: 1, source_locale: data.source_locale,
       locales: data.locales, rows: rows };
+    if (data.ticket) out.review = { ticket: data.ticket, reviewer: name,
+      native_speaker: document.getElementById("native").checked };
     var blob = new Blob([JSON.stringify(out, null, 2) + "\\n"], { type: "application/json" });
     var a = el("a");
     a.href = URL.createObjectURL(blob);
@@ -108,8 +151,15 @@ input[type=search]{font:inherit;padding:5px 8px;min-width:220px}
 """
 
 
-def review_html_text(cfg: ProjectConfig, locales: list[str], rows: list[dict]) -> str:
+def review_html_text(cfg: ProjectConfig, locales: list[str], rows: list[dict], *,
+                     ticket_days: int | None = DEFAULT_DAYS) -> str:
+    """The page; with ``ticket_days`` it carries a signed ticket so approvals count on import (ADR-193)."""
+    ticket = None
+    if ticket_days:
+        keys = [f"{row['namespace']}.{row['key']}" if row["namespace"] else row["key"] for row in rows]
+        ticket = issue_ticket(secret_dir(cfg), list(locales), keys, days=ticket_days)
     payload = {
+        "ticket": ticket,
         "source_locale": cfg.source_locale,
         "locales": list(locales),
         "rows": [

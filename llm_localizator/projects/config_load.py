@@ -250,6 +250,45 @@ def _string_models(raw: object, path: Path) -> dict[str, str]:
     return out
 
 
+def _parse_text_models(raw: object, path: Path) -> tuple[dict[str, str], dict[str, str]]:
+    """``[text_models]``: a model per kind of text (ADR-186).
+
+    ``namespaces`` maps a namespace (``marketing``) or a glob (``legal/*``) to a model; ``collections`` maps a
+    collection name (``legal``, ``help``) to a model. Both override ``[locales.models]`` for that text."""
+    if not isinstance(raw, dict):
+        raise ConfigError(f"{path}: [text_models] must be a table")
+    _reject_unknown("text_models", raw, {"namespaces", "collections"}, path)
+    out: list[dict[str, str]] = []
+    for part in ("namespaces", "collections"):
+        table = raw.get(part, {})
+        if not isinstance(table, dict):
+            raise ConfigError(f"{path}: [text_models.{part}] must be a table")
+        for key, value in table.items():
+            if not isinstance(value, str) or not value.strip():
+                raise ConfigError(f"{path}: [text_models.{part}] {key!r} must be a non-empty model name")
+        out.append({str(k): str(v).strip() for k, v in table.items()})
+    return out[0], out[1]
+
+
+def _parse_text_types(raw: object, path: Path) -> tuple[dict[str, str], dict[str, str]]:
+    """``[text_types]``: the kind of text (ui, marketing, legal, docs) per namespace glob and collection (ADR-188)."""
+    from ..pipeline.text_types import TEXT_TYPES
+
+    if not isinstance(raw, dict):
+        raise ConfigError(f"{path}: [text_types] must be a table")
+    _reject_unknown("text_types", raw, {"namespaces", "collections"}, path)
+    out: list[dict[str, str]] = []
+    for part in ("namespaces", "collections"):
+        table = raw.get(part, {})
+        if not isinstance(table, dict):
+            raise ConfigError(f"{path}: [text_types.{part}] must be a table")
+        for key, value in table.items():
+            if value not in TEXT_TYPES:
+                raise ConfigError(f"{path}: [text_types.{part}] {key!r} must be one of {', '.join(TEXT_TYPES)}")
+        out.append({str(k): str(v) for k, v in table.items()})
+    return out[0], out[1]
+
+
 def _check_model_roster(models: dict[str, str], targets: list[str], path: Path) -> None:
     """Fail when several models have no default. Unknown keys warn, they do not fail."""
     distinct = {value for key, value in models.items() if key != "default"}
@@ -547,7 +586,7 @@ _KNOWN_KEYS: dict[str, frozenset[str]] = {
     "scan": frozenset({"adapter", "content_globs", "directive_aliases", "exclude", "out_dir", "routing_note", "server_dirs", "src_dirs", "surfaces", "t_functions", "unskip", "unused_allow"}),
     "documents": frozenset({"dir", "model", "state_dir"}),
     "quality": frozenset({"band_approve", "band_flag", "band_retranslate", "bt_batch_size", "bt_cloud_batch_size", "bt_workers", "catalogue_semantic", "defer_scoring", "high_risk_patterns", "improve_limit", "improve_model", "improve_multi_sample", "improve_reject_cooldown_hours", "improve_skip_rejected", "judge_model", "judge_risky", "length_sensitive", "multi_sample", "score_model", "score_provider", "threshold", "thresholds", "tiers", "tm_semantic", "vision_model", "write_floor"}),
-    "budget": frozenset({"cloud_batch", "mode", "monthly_usd", "output_expansion", "rates", "thinking_tokens"}),
+    "budget": frozenset({"cloud_batch", "mode", "monthly_usd", "output_expansion", "rates", "run_usd", "thinking_tokens"}),
     "gather": frozenset({"auto_stub"}),
     "translate": frozenset({"approach", "batch_size", "cloud_batch_size", "enabled", "history_compact_every", "max_consecutive_rejects", "min_keys", "short_batch", "soft_retry"}),
 }
@@ -816,6 +855,7 @@ def load_config(path: str | Path, *, engine_override: str | None = None) -> Proj
         "scan", "documents", "collections", "quality", "budget", "gather", "translate",
         "visual", "web", "privacy", "delivery", "permissions", "notify", "workflows",
         "ownership", "review", "apply", "source_policy", "places", "bridge", "voice", "exclude", "validate", "tasks", "org", "git_host", "qa", "engine",
+        "text_models", "text_types",
     }
     if unknown_sections:
         raise ConfigError(
@@ -845,6 +885,8 @@ def load_config(path: str | Path, *, engine_override: str | None = None) -> Proj
     asap = _string_list("asap", locales.get("asap", []), path)
     models = _string_models(locales.get("models", {}), path)
     _check_model_roster(models, targets, path)
+    namespace_models, collection_models = _parse_text_models(raw.get("text_models", {}), path)
+    namespace_types, collection_types = _parse_text_types(raw.get("text_types", {}), path)
 
     data_home = _choice(
         "[project] data_home",
@@ -888,6 +930,10 @@ def load_config(path: str | Path, *, engine_override: str | None = None) -> Proj
             for loc, ref in dict(locales.get("fallbacks") or {}).items()
         },
         models=models,
+        namespace_models=namespace_models,
+        collection_models=collection_models,
+        namespace_types=namespace_types,
+        collection_types=collection_types,
         roles=parsed_roles,
         provider=synced_provider,
         providers=named_providers,
@@ -951,6 +997,7 @@ def load_config(path: str | Path, *, engine_override: str | None = None) -> Proj
             locales.get("length_sensitive", quality.get("length_sensitive", ["de"]))
         ),
         budget_monthly_usd=float(budget.get("monthly_usd", 0.0)),
+        budget_run_usd=max(0.0, float(budget.get("run_usd", 0.0))),
         budget_mode=budget_mode,
         budget_output_expansion=output_expansion,
         budget_thinking_tokens=thinking_tokens,

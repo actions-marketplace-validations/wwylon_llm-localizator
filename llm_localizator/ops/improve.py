@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from ..catalog import catalog_for
-from ..pipeline.improve import run_improve
+from ..pipeline.improve import clean_instruction, run_improve
 from ..projects import ProjectConfig
 from ..projects.taskqueue import TaskqueueNotFound, tq_available
 from ..providers import project_provider
@@ -64,6 +64,9 @@ def _op_improve_body(
             overrides["--include-rejected"] = "true"
         if req.keys:
             overrides["--keys"] = ",".join(req.keys)
+        instruction = clean_instruction(req.instruction)
+        if instruction and instruction != "true":
+            overrides["--instruction"] = instruction
         namespaces = resolve_namespaces(req.namespace, req.namespaces)
         try:
             any_ok, messages, task_ids = enqueue_namespace_jobs(
@@ -103,6 +106,7 @@ def _op_improve_body(
         dry_run=req.dry_run,
         include_rejected=req.include_rejected,
         keys=list(req.keys) if req.keys else None,
+        instruction=req.instruction,
         report=_report,
     )
     summary = (

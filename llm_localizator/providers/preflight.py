@@ -106,6 +106,11 @@ def model_fit_errors(cfg) -> list[str]:
         ):
             if _misfit(kind, model):
                 errors.append(f"{label} = {model!r} cannot run on provider {kind!r} (locale {locale})")
+        for part in ("namespace_models", "collection_models"):
+            for key, model in sorted((getattr(cfg, part, None) or {}).items()):
+                if _misfit(kind, model):
+                    errors.append(f"[text_models.{part.split('_')[0]}s] {key} = {model!r} cannot run on provider "
+                                  f"{kind!r} (locale {locale})")
     from ..pipeline.scoring import score_provider_kind
 
     project_kind = (getattr(cfg.provider, "kind", None) or "ollama").lower()

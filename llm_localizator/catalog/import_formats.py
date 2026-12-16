@@ -395,10 +395,78 @@ def import_json(
             raw = targets.get(loc, row.get(loc, ""))
             item[loc] = "" if raw is None else str(raw)
         table.append((index, item))
-    return _consume_rows(
+    review = data.get("review") if isinstance(data, dict) else None
+    wants_approval = any(isinstance(row, dict) and row.get("approved") for row in rows)
+    result = _consume_rows(
         cfg, catalog, table, resolved, filename=name, model=model,
         trigger="import-json", dry_run=dry_run, positional=False,
     )
+    if wants_approval:
+        # Edits import as usual; only the approvals depend on the ticket and the name (ADR-193).
+        problem = _review_problem(cfg, review)
+        if problem or not isinstance(review, dict):
+            problem = problem or "approvals need the review ticket from `export --format review-html`"
+            result["approved"] = []
+            result["approvalErrors"] = [{"locale": "", "key": "", "error": problem}]
+            result["reviewer"] = None
+        else:
+            _apply_review_approvals(cfg, catalog, rows, resolved, review, result, dry_run=dry_run)
+    return result
+
+
+def _review_problem(cfg: ProjectConfig, review: object) -> str | None:
+    """Why a review file's approvals cannot count, or None (ADR-193)."""
+    from .exchange.review_ticket import check_ticket, reviewer_stamp, secret_dir
+
+    if not isinstance(review, dict):
+        return "approvals need the review ticket from `export --format review-html`"
+    problem = check_ticket(secret_dir(cfg), review.get("ticket"))
+    if problem:
+        return problem
+    if not reviewer_stamp(review.get("reviewer"), review.get("native_speaker")):
+        return "the review file has approvals but no reviewer name"
+    return None
+
+
+def _apply_review_approvals(cfg, catalog, rows, locales, review: dict, result, *, dry_run) -> None:
+    """Verify each approved row whose catalogue text now equals what the reviewer approved."""
+    from .verify_stamp import verify_translation
+    from .exchange.review_ticket import reviewer_stamp
+
+    ticket = review["ticket"]
+    allowed_keys = set(ticket.get("keys") or [])
+    allowed_locales = set(ticket.get("locales") or [])
+    who = reviewer_stamp(review.get("reviewer"), review.get("native_speaker"))
+    approved: list[dict] = []
+    refused: list[dict] = []
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get("approved"), list):
+            continue
+        ns, key = str(row.get("namespace") or ""), str(row.get("key") or "")
+        label = f"{ns}.{key}" if ns else key
+        raw_targets = row.get("targets")
+        targets: dict = raw_targets if isinstance(raw_targets, dict) else {}
+        for loc in (str(item) for item in row["approved"]):
+            if loc not in locales:
+                continue
+            text = str(targets.get(loc) or "").strip()
+            if label not in allowed_keys or loc not in allowed_locales:
+                refused.append({"locale": loc, "key": label, "error": "not in the review ticket"})
+                continue
+            if dry_run:
+                approved.append({"locale": loc, "key": label})
+                continue
+            now = catalog.load(loc, ns).get(key)
+            if not isinstance(now, str) or now.strip() != text or not text:
+                refused.append({"locale": loc, "key": label, "error": "text differs from what was approved"})
+                continue
+            done = verify_translation(cfg, locale=loc, namespace=ns, key=key, verified_by=who,
+                                      edited_by_name=str(review.get("reviewer") or "")[:60])
+            (approved if done.get("ok") else refused).append(
+                {"locale": loc, "key": label, **({} if done.get("ok") else {"error": done.get("error")})})
+    result["approved"] = approved
+    result["approvalErrors"] = refused
+    result["reviewer"] = who
 
 
 def import_xliff(
@@ -523,6 +591,9 @@ def merge_import_results(
         "blocked": blocked,
         "model": model,
         "provider": "import",
+        "approved": [row for part in parts for row in part.get("approved") or []],
+        "approvalErrors": [row for part in parts for row in part.get("approvalErrors") or []],
+        "reviewer": next((part["reviewer"] for part in parts if part.get("reviewer")), None),
     }
     result["ok"] = False if blocked else _result_ok(result)
     return result
@@ -640,6 +711,11 @@ def format_import_report(
         )
     if len(changes) > change_limit:
         lines.append(f"… and {len(changes) - change_limit} more in the report download")
+    if result.get("approved") or result.get("approvalErrors"):
+        lines.append(f"approved by {result.get('reviewer')}: {len(result.get('approved') or [])} "
+                     f"translation(s); not approved: {len(result.get('approvalErrors') or [])}")
+        for err in (result.get("approvalErrors") or [])[:error_limit]:
+            lines.append(f"  {err.get('locale')} {err.get('key')}: {err.get('error')}")
     errors = result.get("errors") or []
     for err in errors[:error_limit]:
         lines.append(_format_error(err))

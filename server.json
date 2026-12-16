@@ -1,14 +1,14 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.wwylon/llm-localizator",
-  "description": "Find hardcoded UI strings, validate catalogues and translate with local LLMs on your machine.",
+  "description": "Find hardcoded UI strings, validate catalogues, draft translations with cloud or local LLMs.",
   "repository": {"url": "https://github.com/wwylon/llm-localizator", "source": "github"},
-  "version": "0.6.8",
+  "version": "0.6.9",
   "packages": [
     {
       "registryType": "pypi",
       "identifier": "llm_localizator",
-      "version": "0.6.8",
+      "version": "0.6.9",
       "runtimeHint": "uvx",
       "transport": {"type": "stdio"},
       "packageArguments": [{"type": "positional", "value": "mcp"}]

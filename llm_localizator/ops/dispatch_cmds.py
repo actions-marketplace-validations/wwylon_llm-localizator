@@ -342,6 +342,22 @@ def _cmd_suggest(cfg: ProjectConfig, body: dict, report: Reporter | None) -> dic
     )).to_dict()
 
 
+def _cmd_compare(cfg: ProjectConfig, body: dict, report: Reporter | None) -> dict:
+    from .compare import CompareRequest, op_compare
+
+    def _items(raw) -> list[str]:
+        if isinstance(raw, str):
+            raw = raw.split(",")
+        return [str(x).strip() for x in (raw or []) if str(x).strip()]
+
+    locale = body.get("locale") or (list(body.get("locales") or [""])[0])
+    return op_compare(cfg, CompareRequest(
+        locale=locale, models=_items(body.get("models")), namespace=body.get("namespace") or "",
+        keys=_items(body.get("keys")), limit=int(body.get("limit") or 8),
+        dry_run=bool(body.get("dry_run")),
+    )).to_dict()
+
+
 def _cmd_draft(cfg: ProjectConfig, body: dict, report: Reporter | None) -> dict:
     keys = body.get("keys")
     if isinstance(keys, str):
@@ -481,6 +497,7 @@ def _cmd_metrics(cfg: ProjectConfig, body: dict, report: Reporter | None) -> dic
             fmt=body.get("format", body.get("fmt", "text")),
             why_low=bool(body.get("why_low")),
             threshold=_num_or(body, "threshold", None),
+            models=bool(body.get("models")),
         ),
         catalog=_op_catalog.get(),
     ).to_dict()
@@ -569,6 +586,7 @@ def _cmd_improve(cfg: ProjectConfig, body: dict, report: Reporter | None) -> dic
         keys=_key_list(body.get("keys")),
         tags=_key_list(body.get("tags")),
         inline=bool(body.get("inline")),
+        instruction=str(body.get("instruction") or ""),
     )
     from ..projects.taskqueue import tq_available
 
@@ -1143,6 +1161,7 @@ _REGISTRY: dict[str, Callable[[ProjectConfig, dict, Reporter | None], dict]] = {
     "metrics": _cmd_metrics,
     "org": _cmd_org,
     "suggest": _cmd_suggest,
+    "compare": _cmd_compare,
     "draft": _cmd_draft,
     "source_diff": _cmd_source_diff,
     "open_pr": _cmd_open_pr,

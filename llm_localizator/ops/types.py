@@ -273,6 +273,7 @@ class ImproveRequest:
     keys: list[str] | None = None
     tags: list[str] | None = None
     inline: bool = False
+    instruction: str = ""
 
 
 @dataclass
@@ -615,6 +616,7 @@ class MetricsRequest:
     fmt: str = "text"
     why_low: bool = False
     threshold: float | None = None
+    models: bool = False
 
 
 @dataclass

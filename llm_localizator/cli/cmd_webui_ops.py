@@ -33,7 +33,7 @@ from ..ops.types import (
 from ..projects import resolve
 
 __all__ = [
-    "run_suggest", "run_draft", "run_task", "run_discuss", "run_flag_source", "run_source_review_queue", "run_bulk_clear", "run_apply_near", "run_find_replace", "run_rename_placeholder", "run_scan_decide",
+    "run_suggest", "run_compare", "run_draft", "run_task", "run_discuss", "run_flag_source", "run_source_review_queue", "run_bulk_clear", "run_apply_near", "run_find_replace", "run_rename_placeholder", "run_scan_decide",
 ]
 
 
@@ -50,6 +50,19 @@ def run_suggest(args: argparse.Namespace) -> int:
         explain=getattr(args, "explain", False),
         alternatives=getattr(args, "alternatives", False),
         ambiguity=getattr(args, "ambiguity", False),
+    )), args)
+
+
+def run_compare(args: argparse.Namespace) -> int:
+    from ..ops.compare import CompareRequest, op_compare
+
+    cfg = resolve(args.project, args.config)
+    return _print(op_compare(cfg, CompareRequest(
+        locale=args.locale or "",
+        models=[m for m in (args.models or "").split(",") if m.strip()],
+        namespace=args.namespace or "",
+        keys=[k for k in (args.keys or "").split(",") if k.strip()],
+        limit=args.limit, html_out=args.html or "", dry_run=bool(args.dry_run),
     )), args)
 
 

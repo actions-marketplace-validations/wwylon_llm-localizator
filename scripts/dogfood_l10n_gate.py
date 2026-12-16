@@ -25,6 +25,39 @@ from llm_localizator.ops.validate import op_validate  # noqa: E402
 from llm_localizator.projects import load_config  # noqa: E402
 
 
+MARKETING_PREFIX = "mkt_"
+
+
+def _site_only(locale: str, key: str) -> bool:
+    """A website (marketing) text in a language the site does not publish: no visitor sees it, so it may lag.
+
+    Public translations need a native-speaker approval (plan D); machine-drafting them just to pass this gate
+    would undo that, so the gate skips them instead.
+    """
+    from llm_localizator.web.static_site import SITE_LOCALES
+
+    return key.startswith(MARKETING_PREFIX) and locale not in SITE_LOCALES
+
+
+def _gap_keys(cfg, catalog, locale: str) -> list[str]:
+    """Keys missing or stale in ``locale`` (same rules as ``status``)."""
+    from llm_localizator.catalog.state import needs_translation
+    from llm_localizator.pipeline.recording import provenance_stores
+
+    state = provenance_stores(cfg).state
+    out: list[str] = []
+    for ns in cfg.namespaces_for(catalog):
+        source = catalog.load(cfg.source_locale, ns)
+        target = catalog.load(locale, ns)
+        for key, value in source.items():
+            if not isinstance(value, str) or not value.strip() or cfg.is_skipped(ns, key):
+                continue
+            entry = state.entry(locale, ns, key)
+            if key not in target or (entry and needs_translation(value, entry)):
+                out.append(key)
+    return out
+
+
 def main() -> int:
     cfg = load_config(ROOT / ".llm-localize.toml")
     catalog = catalog_for(cfg)
@@ -33,6 +66,11 @@ def main() -> int:
     for r in rows:
         if r.frozen:
             continue
+        if (r.missing or r.stale) and not r.no_record:
+            gaps = _gap_keys(cfg, catalog, r.locale)
+            if gaps and all(_site_only(r.locale, key) for key in gaps):
+                print(f"  {r.locale}: {len(gaps)} website text(s) out of date, not published in this language; skipped")
+                continue
         if r.missing or r.stale or r.no_record:
             bad.append(
                 f"{r.locale}: coverage={r.coverage:.1%} "

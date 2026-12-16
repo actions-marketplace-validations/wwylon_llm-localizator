@@ -29,6 +29,7 @@ _GLOBAL_IGNORED = {
 #: (command, dest) -> why the web leaves it out. Add here only with a reason.
 _WEB_IGNORED = {
     ("report", "out"): "a server-side path; the web shows or downloads data.text instead",
+    ("compare", "html"): "a server-side path; the web renders data.models side by side instead",
     ("cycle", "follow"): "following blocks the HTTP request for up to an hour; the web polls instead",
     ("cycle", "follow_timeout"): "only used with --follow, which the web never sets",
     ("engine", "json"): "CLI output format; the web reads the result data",

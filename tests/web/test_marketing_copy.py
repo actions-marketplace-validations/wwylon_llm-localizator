@@ -76,10 +76,11 @@ def test_local_only_messaging_is_gone() -> None:
     html = render_landing()
     assert "Runs on Ollama" not in html
     assert "cloud dependencies" not in html
-    # Privacy: local-first studio; cloud is opt-in BYOK (exact hero wording evolves).
-    assert "self-hosted localization studio" in html.lower() or "Self-hosted" in html
+    # Positioning (plan/positioning-rethink.md B): find untranslated text, right model per text, human approval.
+    assert "self-hosted" in html.lower()
     assert "no per-seat" in html.lower() or "Cloud (BYOK)" in html
-    assert "strings never leave your machine" in html
+    assert "A human approves" in html
+    assert "on your own GPU" not in html
     assert "Python 3.12" in html
     assert "Ollama optional" in html
     assert "Python 3.11" not in html

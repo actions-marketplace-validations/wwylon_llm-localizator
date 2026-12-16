@@ -176,6 +176,8 @@ def _add_improve_run_improve(sub: argparse._SubParsersAction) -> None:
         )
         im.add_argument("--tag", dest="tags", action="append", default=None, metavar="TAG",
                         help="Only keys carrying this context tag (repeatable or comma-separated)")
+        im.add_argument("--instruction", default="", metavar="TEXT",
+                        help='Reviewer instruction for this pass, e.g. "less literal, shorter" (ADR-189)')
         im.add_argument("--dry-run", action="store_true")
 
 

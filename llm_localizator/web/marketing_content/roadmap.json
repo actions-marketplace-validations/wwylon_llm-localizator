@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-11",
+  "updated": "2026-12-15",
   "items": [
     {
       "id": "launch-repo",
@@ -28,6 +28,20 @@
       "title": "One switch, local or cloud.",
       "detail": "Built-in engines for 4, 8 and 16 GB GPUs (Ollama), Claude Haiku, DeepSeek, OpenAI and a local + Haiku hybrid.",
       "status": "done"
+    },
+    {
+      "id": "product-model-per-text",
+      "area": "Product",
+      "title": "The right model for each kind of text.",
+      "detail": "A model and a kind (UI, marketing, legal, docs) per namespace; compare models on your own strings with a cost estimate; a per-run spending limit. Built, ships in the next release.",
+      "status": "in-progress"
+    },
+    {
+      "id": "product-human-approval",
+      "area": "Product",
+      "title": "A person approves before it ships.",
+      "detail": "Offline review page with an Approve box and a signed 30-day ticket for volunteer native speakers; a reviewer's comment steers the next pass; model picks from how often people had to edit. Built, ships in the next release.",
+      "status": "in-progress"
     },
     {
       "id": "engines-bench",

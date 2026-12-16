@@ -59,6 +59,7 @@ error, `130` interrupted.
 | `git-merge` | no | `git-merge` | Git merge driver: three-way merge of JSON catalogues key by key |
 | `agent-backlog` | no | `agent-backlog` | Prompt/JSON list of keys an AI agent should still translate |
 | `estimate-cost` | no | `estimate-cost` | Maximum USD for due strings on a cloud provider; no API call |
+| `compare` | no | `compare` | The same strings through up to 5 models (cloud or local) side by side, with validator results, a score and the cost for the whole scope; saves nothing (ADR-187) |
 | `mcp` | no | — | stdio MCP server for agents (`pip install llm_localizator[mcp]`) |
 | `agent-hardcoded` | no* | `agent-hardcoded` | Prompt of hardcoded source strings for an agent (writes nothing); `--status` = scan/en-XX readiness JSON |
 | `explain-scan` | no | `explain-scan` | Why the scanner did or did not report `FILE:LINE`: skip rules, file type, sink, tier, brand, directive, and the filter each literal failed (ADR-154) |
@@ -959,6 +960,16 @@ translations and click **Download review file**. That saves a normal handoff JSO
 the changed rows; merge it with `llm-localizator import review-pl.json` (same validation as
 any import). The page needs no server and loads nothing from the network.
 
+**Volunteer review (ADR-193).** The page also carries a signed review ticket, valid 30 days, for exactly the keys and
+languages in the file. The reviewer enters their name, ticks "I am a native speaker" if true, and ticks **Approve** on
+each translation they checked and find correct (edited or not). On `import`, each approved row becomes a human
+approval (`verified_by = review:<name>`, plus `, native`), so it counts for `[review] require_approval_for` and for
+`metrics --models`. An approval is refused when the ticket is forged, changed or expired, when the key was not in the
+file, or when the text in the catalogue differs from what was approved. Edits without Approve import as before. No
+link or server is involved: the file goes out by email or chat and comes back the same way. The signing secret is kept
+per user in `~/.llm_localize/secrets/<project>/review_secret`, never in the project, so import the review file on
+the machine that exported it.
+
 ```bash
 llm-localizator export --format review-html --locales pl --only low_score --out review-pl.html
 ```
@@ -1006,6 +1017,7 @@ Otherwise the previous value stays; history records the attempt
 | `--keys KEY` | Explicit keys (`namespace.key`); when set, skip the low-score gate |
 | `--tag TAG` | Only keys carrying this context tag (repeatable); resolved to `--keys`, so it also skips the low-score gate |
 | `--include-rejected` | Retry keys that KEEP/FAIL'd recently (default: skip during cooldown) |
+| `--instruction TEXT` | A reviewer's instruction for this pass, e.g. `"less literal, shorter"`. It goes into every prompt; a valid candidate that clears the quality cut is accepted even if the auto score does not rise (ADR-189). Best with `--keys` |
 | `--dry-run` | List candidates only |
 
 `[budget] monthly_usd = 0` keeps the lane fully local. A positive budget is
@@ -1043,6 +1055,33 @@ journal as `phase=progress` (not a mutator block); already-written keys are
 skipped via `src_sha` on the next run.
 
 ---
+
+## `compare`
+
+Try several models on your own text before you pick one. `compare` translates the same strings with each model,
+runs the validators a real run uses (an output they reject is shown as rejected), scores it with the heuristic scorer,
+and prices a full run of the scope for each model. It writes nothing to catalogues, state, history or TM. Cloud models
+pass the same gates as a translation run (`[privacy] allow_cloud`, `[budget] monthly_usd`); local tags need Ollama.
+
+```bash
+llm-localizator compare --locale pl --models claude-haiku-5-5,claude-sonnet-5-5,qwen2.5:14b --namespace marketing
+llm-localizator compare --locale pl --keys home.title,home.lede --models claude-haiku-5-5,translategemma:4b --html cmp.html
+llm-localizator compare --locale de --models claude-haiku-5-5,gpt-6-astra --dry-run   # sample and cost only
+```
+
+| Flag | Purpose |
+|------|---------|
+| `--locale CODE` | Target locale (default: the first active target) |
+| `--models LIST` | Up to 5 model ids. `claude-*`, `gpt-*`, `deepseek-*` are cloud; a tag with `:` is a local Ollama model. Default: the configured model |
+| `--namespace NAME` | Sample from this namespace; the cost covers this namespace only |
+| `--keys LIST` | `namespace.key` list instead of a sample |
+| `--limit N` | Strings to sample, spread evenly (default 8) |
+| `--html FILE` | Also write one side-by-side page (a row per string, a column per model) |
+| `--dry-run` | Show the sample and the cost; call no model |
+
+A model without a known price shows "no price known"; add it under `[budget.rates]`. When the comparison shows a
+winner for a kind of text, set it in `[text_models]` ([configuration.md](configuration.md)). For Ollama-only evidence
+with back-translation and the ADR-12 gate, use `bakeoff`.
 
 ## `bakeoff` / `run-bakeoff`
 
@@ -1138,6 +1177,12 @@ On the web, `GET /api/metrics?by=...&format=csv` and the Export CSV links on the
 are limited to Admin and Supervisor.
 
 `--why-low [--threshold N]` instead lists, per locale, how many keys scored below the threshold (default 0.55) and which quality dimension is weakest for each (`placeholders`, `terminology`, `fluency`, ...). Keys whose score has no stored dimensions show as `no-dimensions`; unscored keys are not counted. The model and prompt rule behind a text are not recorded, so they are not attributed. The editor shows the same weakest dimension on the quality card of a low-scored key.
+
+`--models` recommends a model per language and kind of text (`[text_types]`, or `untagged`) from what people did, not
+from automatic scores (ADR-192). For each model it counts the keys a person reviewed (edited after the machine wrote
+them, or verified by someone other than the agent that wrote them) and how many of those they had to edit. The pick is
+the least-edited model with at least 20 reviewed keys; otherwise the answer is "no data yet". Try models first with
+`compare`, then put the pick in `[text_models]`. JSON: `models`, `recommendations`.
 
 | Column | Meaning |
 |--------|---------|

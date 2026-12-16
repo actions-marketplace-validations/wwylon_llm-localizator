@@ -141,9 +141,12 @@ def _estimate_judged(cfg: ProjectConfig, req: EstimateCostRequest, locales: list
         )
     except PricingError as exc:
         return OpResult(False, 1, "estimate-cost", str(exc))
-    allowed = figures.max_usd <= remaining
+    run_cap = float(getattr(cfg, "budget_run_usd", 0) or 0)
+    over_run = run_cap > 0 and figures.max_usd > run_cap
+    allowed = figures.max_usd <= remaining and not over_run
     summary = (f"{req.purpose}: max_usd={figures.max_usd:.4f} remaining={remaining:.4f} keys={keys} {kind}/{model}"
-               + ("  exceeds remaining budget" if not allowed else ""))
+               + ("  exceeds remaining budget" if figures.max_usd > remaining else "")
+               + (f"  over the per-run limit run_usd={run_cap:.2f}" if over_run else ""))
     return OpResult(True, 0, "estimate-cost", summary, lines=[summary], data={
         "local": False, "allowed": allowed, "max_usd": round(figures.max_usd, 6),
         "batch_usd": round(figures.batch_usd, 6), "remaining_usd": round(remaining, 6), "keys": keys,
@@ -218,6 +221,10 @@ def op_estimate_cost(cfg: ProjectConfig, req: EstimateCostRequest) -> OpResult:
     )
     if not allowed:
         summary += "  exceeds remaining budget"
+    run_cap = float(getattr(cfg, "budget_run_usd", 0) or 0)
+    if run_cap > 0 and max_usd > run_cap:
+        allowed = False
+        summary += f"  over the per-run limit run_usd={run_cap:.2f}"
     lines.insert(0, summary)
     if mode == "on_request" and not req.keys:
         lines.append(

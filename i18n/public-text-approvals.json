@@ -1,0 +1,4 @@
+{
+  "_doc": "Human approvals for translated public text (README.<locale>.md, site language). A locale is published only with an entry here: {\"<locale>\": {\"approved_by\": \"name\", \"date\": \"YYYY-MM-DD\", \"native_speaker\": true}}. plan/positioning-rethink.md, D.",
+  "approvals": {}
+}
