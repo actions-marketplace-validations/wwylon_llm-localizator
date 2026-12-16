@@ -311,6 +311,8 @@ class ProjectConfig:
     translate_max_consecutive_rejects: int = 10
     length_sensitive: list[str] = field(default_factory=lambda: ["de"])
     budget_monthly_usd: float = 0.0
+    # Most one run may spend (its pre-flight ceiling); 0 = only the monthly cap (ADR-190).
+    budget_run_usd: float = 0.0
     # on_request spends only on an explicit key list. dynamic may send every
     # due string whose pre-flight ceiling fits the remaining monthly budget.
     budget_mode: str = "on_request"
@@ -378,6 +380,13 @@ class ProjectConfig:
     local_only: bool = False  # C-023: hard-block cloud providers and off-machine endpoints
     tasks_only: bool = False  # C-029: translators edit only keys a task assigns to them
 
+    # [text_models] (ADR-186): a model per kind of text. Namespace (or glob) -> model; collection -> model.
+    namespace_models: dict[str, str] = field(default_factory=dict)
+    collection_models: dict[str, str] = field(default_factory=dict)
+    # [text_types] (ADR-188): kind of text per namespace (or glob) and per collection; adds a style preset.
+    namespace_types: dict[str, str] = field(default_factory=dict)
+    collection_types: dict[str, str] = field(default_factory=dict)
+
     # Per-locale provider kind override (e.g. ar = "anthropic"). Empty → project provider.
     locale_providers: dict[str, str] = field(default_factory=dict)
 
@@ -389,13 +398,39 @@ class ProjectConfig:
         """Back-translation / heuristic cut for one locale (override, else the global)."""
         return self.quality_thresholds.get(locale, self.quality_threshold)
 
-    def model_for(self, locale: str) -> str:
-        """Per-locale model, falling back to the roster default."""
+    @staticmethod
+    def _text_lookup(by_ns: dict[str, str], by_coll: dict[str, str], namespace: str, collection: str) -> str | None:
+        """Collection entry, else exact namespace, else the longest matching namespace glob."""
+        if collection and by_coll.get(collection):
+            return by_coll[collection]
+        ns = (namespace or "").replace("\\", "/").strip("/")
+        if not ns or not by_ns:
+            return None
+        if by_ns.get(ns):
+            return by_ns[ns]
+        from fnmatch import fnmatchcase
+
+        hits = [glob for glob in by_ns if fnmatchcase(ns, glob)]
+        return by_ns[max(hits, key=len)] if hits else None
+
+    def text_model_for(self, namespace: str = "", collection: str = "") -> str | None:
+        """``[text_models]`` model for this kind of text, or None (ADR-186)."""
+        return self._text_lookup(self.namespace_models, self.collection_models, namespace, collection)
+
+    def text_type_for(self, namespace: str = "", collection: str = "") -> str | None:
+        """``[text_types]`` kind of text (ui, marketing, legal, docs), or None (ADR-188)."""
+        return self._text_lookup(self.namespace_types, self.collection_types, namespace, collection)
+
+    def model_for(self, locale: str, namespace: str = "", collection: str = "") -> str:
+        """Model for one locale (and, when given, one namespace or collection), falling back to the roster default."""
         if (
             locale and self.bridge_mode != "none" and self.bridge_model
             and locale == self.bridge_locale
         ):
             return self.bridge_model
+        text_model = self.text_model_for(namespace, collection)
+        if text_model:
+            return text_model
         role = self.roles.get(locale)
         if role and role.primary:
             return role.primary

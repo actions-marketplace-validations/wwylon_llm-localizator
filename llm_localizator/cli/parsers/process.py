@@ -72,6 +72,8 @@ def _add_metrics(sub: argparse._SubParsersAction) -> None:
                     help="Group low-scored keys by weakest quality dimension instead of edit rate")
     mt.add_argument("--threshold", type=float, default=None,
                     help="With --why-low: score below which a key counts as low (default 0.55)")
+    mt.add_argument("--models", action="store_true",
+                    help="Per kind of text: which model people had to edit least, with a recommendation (ADR-192)")
 
 
 def _add_users(sub: argparse._SubParsersAction) -> None:
@@ -191,6 +193,22 @@ def _add_suggest_source_review_bulk_clear(sub: argparse._SubParsersAction) -> No
     tk.add_argument("--assignee", default=None, help="List only tasks for this person")
     tk.add_argument("--by", default="", help="Who created the task (default: cli)")
     tk.add_argument("--format", dest="fmt", choices=["text", "json"], default="text")
+
+    cmp_ = sub.add_parser(
+        "compare",
+        help="Translate the same strings with several models side by side, with a cost estimate; saves nothing",
+    )
+    add_project_args(cmp_)
+    cmp_.add_argument("--locale", default="", help="Target locale (default: the first active target)")
+    cmp_.add_argument("--models", default="",
+                      help="Comma-separated model ids, cloud (claude-..., gpt-..., deepseek-...) or local Ollama tags; "
+                           "default: the configured model")
+    cmp_.add_argument("--namespace", default="", help="Sample from this namespace; cost covers it only")
+    cmp_.add_argument("--keys", default="", help="Comma-separated namespace.key list instead of a sample")
+    cmp_.add_argument("--limit", type=int, default=8, help="Strings to sample (default 8)")
+    cmp_.add_argument("--html", default="", help="Also write a side-by-side HTML page to this file")
+    cmp_.add_argument("--dry-run", action="store_true", help="Show the sample and the cost; call no model")
+    cmp_.add_argument("--format", dest="fmt", choices=["text", "json"], default="text")
 
     sg = sub.add_parser("suggest", help="Show one model translation for a key without saving it")
     add_project_args(sg)

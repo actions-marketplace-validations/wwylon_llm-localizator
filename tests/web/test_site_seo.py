@@ -24,7 +24,7 @@ def built(request, tmp_path_factory):
 
 def test_landing_title(built) -> None:
     _out, _site, pages = built
-    assert "<title>llm-localizator — self-hosted localization studio</title>" in pages["landing"]
+    assert "<title>llm-localizator — find untranslated text, approve translations</title>" in pages["landing"]
 
 
 def test_required_meta_tags(built) -> None:

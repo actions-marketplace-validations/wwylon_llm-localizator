@@ -61,6 +61,7 @@ OPERATIONS = (
     "release-freeze",
     "release-diff",
     "suggest",
+    "compare",
     "draft",
     "source-diff",
     "open-pr",
@@ -143,6 +144,7 @@ DEFAULT_MATRIX: dict[str, tuple[bool, bool, bool, bool]] = {
     "release-freeze": (True, False, False, True),
     "release-diff": (True, True, True, True),
     "suggest": (True, True, True, False),
+    "compare": (True, True, False, False),     # calls paid models; saves nothing
     "draft": (True, True, True, False),
     "source-diff": (True, True, True, True),
     "open-pr": (True, True, False, True),

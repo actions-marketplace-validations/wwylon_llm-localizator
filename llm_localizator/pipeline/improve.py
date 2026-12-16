@@ -271,6 +271,7 @@ def run_improve(
     back_translate: bool = True,
     include_rejected: bool = False,
     keys: list[str] | None = None,
+    instruction: str = "",
     report: Reporter = print,
 ) -> ImproveResult:
     if provider is None:
@@ -307,6 +308,11 @@ def run_improve(
             cfg, catalog, state, scores, locales=targets, named=named,
         )
         skipped_recent = 0
+        held = sum(1 for locale in targets for ns, key in named
+                   if _protected(state.entry(locale, ns, key) or {}))
+        if held:
+            report(f"{held} named key(s) skipped: locked, verified or edited by a person "
+                   "(an agent's own verification counts too); unverify them to improve")
     else:
         work, skipped_recent = collect_improve_keys(
             cfg, catalog, state, scores,
@@ -395,7 +401,24 @@ def run_improve(
             total=total,
             report=report,
             run_ctx=run_ctx,
+            instruction=clean_instruction(instruction),
         )
+
+
+MAX_INSTRUCTION_CHARS = 500
+
+
+def clean_instruction(text: str | None) -> str:
+    """One line, at most :data:`MAX_INSTRUCTION_CHARS` (ADR-189): it goes into every prompt of the pass."""
+    # Leading dashes would read as a flag when the queued run parses its arguments.
+    return " ".join(str(text or "").split()).lstrip("-").strip()[:MAX_INSTRUCTION_CHARS]
+
+
+def with_instruction(style_notes: str, instruction: str) -> str:
+    """Append the reviewer instruction as an extra prompt line after the style notes."""
+    if not instruction:
+        return style_notes
+    return f"{style_notes or ''}\nReviewer instruction for this pass (follow it): {instruction}"
 
 
 def _protected(entry: dict) -> bool:
@@ -660,6 +683,7 @@ def _run_improve_locked(
     total,
     report,
     run_ctx,
+    instruction="",
 ) -> ImproveResult:
     # Batch flush: at most one batch lost on kill (not one key).
     flush_every = max(1, cfg.history_compact_every)
@@ -674,6 +698,7 @@ def _run_improve_locked(
         notes=notes, state=state, history=history, scores=scores, tm=tm,
         improve_model=improve_model, n_samples=n_samples, back_translate=back_translate,
         flagged=flagged, pending=pending, total=total, report=report, fl=fl,
+        instruction=instruction,
     )
     for idx, row in enumerate(work, start=1):
         _improve_one(ctx, idx, row)
@@ -704,6 +729,7 @@ class _ImproveCtx:
     total: int
     report: Any
     fl: Any
+    instruction: str = ""
 
 
 def _improve_one(ctx: _ImproveCtx, idx: int, row) -> str:
@@ -712,6 +738,7 @@ def _improve_one(ctx: _ImproveCtx, idx: int, row) -> str:
     cfg, report, fl, result = ctx.cfg, ctx.report, ctx.fl, ctx.result
     # Model-keyed prompt extras must match the model that writes candidates.
     register, style_notes = cfg.style_for(locale, ctx.improve_model or cfg.model_for(locale))
+    style_notes = with_instruction(style_notes, ctx.instruction)
     language = language_name(locale)
     # Same per-key glossary as translate: domain terms for this namespace
     # and key, shared glossaries merged by the configured conflict rule.
@@ -756,7 +783,10 @@ def _improve_one(ctx: _ImproveCtx, idx: int, row) -> str:
         language=language, max_chars=payload.max_chars, payload=payload,
         raw_candidates=raw_candidates, label=label,
     )
-    decision = decide_accept(cfg, locale, quality, baseline, baseline_dims, is_flagged=is_flagged)
+    # A reviewer instruction is a human veto of the current text, like a flag (ADR-189): a valid
+    # candidate that clears the quality cut is accepted even when the auto score does not rise.
+    decision = decide_accept(cfg, locale, quality, baseline, baseline_dims,
+                             is_flagged=is_flagged or bool(ctx.instruction))
     if decision == "keep":
         report(
             f"  {progress} KEEP {label}: new {quality.score:.2f} not better than "

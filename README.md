@@ -9,15 +9,22 @@
 [![PyPI: llm_localizator](https://img.shields.io/pypi/v/llm_localizator.svg)](https://pypi.org/project/llm_localizator/)
 [![wwylon/llm-localizator MCP server](https://glama.ai/mcp/servers/wwylon/llm-localizator/badges/score.svg)](https://glama.ai/mcp/servers/wwylon/llm-localizator)
 
-**Your app, in every language. Reviewed before it ships.**
+**Find every untranslated text in your code. Draft it with the right model. A human approves before it ships.**
 
-llm-localizator finds the UI text your code forgot to translate, translates it on your own GPU
-(or with Claude, GPT or DeepSeek on your key), and blocks broken placeholders and plurals in CI.
-Your coding agent does the bulk through MCP; you approve in a local review UI.
+llm-localizator finds the UI text your code forgot to send through translation, drafts translations
+with the model that fits each kind of text (a cloud model such as Claude, GPT or DeepSeek, or a local
+one), and gives translators and reviewers one place to fix and approve them. CI blocks broken
+placeholders and plurals with no model at all.
 
-Hardcoded strings slip past review, a plain LLM translation breaks `{placeholders}` and ICU plurals,
-and a longer German label only shows up cut off in production. llm-localizator lists the first,
-blocks the second in CI with no model, and flags the third from screenshots (advisory).
+Machine translation is a draft, not a finished text. Short UI labels often come out fine; marketing
+and legal text usually need a better model, a few rounds and a native speaker's pass. The tool is
+built for that loop: compare models on your own text, see the cost first, edit, approve.
+
+Three problems it solves:
+- **Hardcoded strings slip past review.** `agent-hardcoded` lists them, with a confidence per hit.
+- **A plain LLM translation breaks `{placeholders}` and ICU plurals.** `validate` blocks that in CI.
+- **A longer German label only shows up cut off in production.** `capture-screens` flags it from
+  screenshots (advisory).
 
 ```bash
 pip install llm_localizator
@@ -63,20 +70,24 @@ writes translations back through the paths you configure. No per-seat or per-wor
   reported.
 
   <img src="https://raw.githubusercontent.com/wwylon/llm-localizator/main/docs/assets/scanner-accuracy.svg" width="640" alt="Scanner precision and recall on the seven latest held-out rounds: precision 0.65, 0.70, 0.75, 0.80, 0.84, 0.79 and 0.77, recall 0.59, 0.67, 0.59, 0.68, 0.47, 0.51 and 0.61">
-- **A local localization studio, not a diff viewer.** Side-by-side locales, roles, per-locale
+- **A workbench for human translators and reviewers.** Side-by-side locales, roles, per-locale
   assignments, tasks with due dates, approve-only publishing, translation memory, glossary
-  editing, history and back-translation scores — on loopback, no account, no upload. Edits write
-  back to your 18 native catalogue formats.
+  editing, history and back-translation scores — on loopback, no account, no upload. Outside
+  translators get an XLIFF export or a self-contained review page (`export --format review-html`),
+  and their work imports back. Edits
+  write back to your 18 native catalogue formats.
 - **A screenshot of every string, in every language.** `capture-screens` gives each string an
   invisible id in the en-XX test language, opens your pages in a browser and boxes each string
   where it appears, per language. It flags translations that do not fit (cut off, sticking out,
   wrapping more than English). Runs can be limited to some pages, stopped, resumed, or refreshed
   only for new strings. Reviewers see the boxes in the editor and a gallery; outside translators
   get them in the export zip with an offline viewer: [docs/cli.md](docs/cli.md#capture-screens).
-- **Pick the engine that fits your budget and hardware.** Claude Haiku 5.5 runs every role with
-  no GPU for about $0.12 per 2,300-key locale sweep; DeepSeek and OpenAI are also built in; local
-  Ollama profiles are sized for 4, 8 and 16 GB GPUs and cost nothing. `llm-localizator engine
-  recommend` picks one from your API keys and GPU.
+- **The right model for the job, local or cloud.** No single model translates everything well, and
+  a small local model can produce fluent but wrong text. Set a model per language, compare models
+  on your own strings with `bakeoff` (validator results and a quality score side by side), and get
+  a cost quote before a run (`estimate-cost`). Claude, OpenAI and DeepSeek are built in; local
+  Ollama models remain an option when text must not leave the machine. `llm-localizator engine
+  recommend` suggests a starting point from your API keys and GPU.
 - **Built for automation.** Every command runs from the CLI or the web UI. Long translation
   runs can go through [tqdaemon](#recommended-run-long-jobs-with-tqdaemon), `check-keys` and
   `validate` gate CI with no model, and `agent-backlog` plus an MCP server give coding agents
@@ -159,7 +170,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: wwylon/llm-localizator@v0.6.8
+      - uses: wwylon/llm-localizator@v0.6.9
 ```
 
 The repository needs a `.llm-localize.toml` (`llm-localizator init`). The job fails on catalogue errors and

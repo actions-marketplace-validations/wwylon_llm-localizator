@@ -130,18 +130,46 @@ def quote_locale(
     """Return figures, provider kind, and model. Raises :class:`PricingError`."""
     resolved = kind or paying_cloud_kind(cfg, locale) or cfg.provider_kind_for(locale)
     model = resolve_translation_model(cfg, locale, resolved)
-    figures = price_sources(
-        sources,
-        kind=resolved,
-        model=model,
-        batch_size=batch_size,
-        preamble_chars=0 if resolved == "deepl" else preamble_chars(cfg, locale),
-        output_expansion=float(getattr(cfg, "budget_output_expansion", 2.0) or 2.0),
-        thinking_tokens=int(getattr(cfg, "budget_thinking_tokens", 1024) or 0),
-        overrides=getattr(cfg, "budget_rates", None) or None,
-        locale=locale,
-    )
+
+    def _price(name: str) -> CostFigures:
+        return price_sources(
+            sources,
+            kind=resolved,
+            model=name,
+            batch_size=batch_size,
+            preamble_chars=0 if resolved == "deepl" else preamble_chars(cfg, locale),
+            output_expansion=float(getattr(cfg, "budget_output_expansion", 2.0) or 2.0),
+            thinking_tokens=int(getattr(cfg, "budget_thinking_tokens", 1024) or 0),
+            overrides=getattr(cfg, "budget_rates", None) or None,
+            locale=locale,
+        )
+
+    figures = _price(model)
+    # [text_models] can send some namespaces to a dearer model of the same provider (ADR-186):
+    # the ceiling uses the dearest one so neither the monthly nor the per-run cap under-quotes.
+    for other in sorted(text_models_for_kind(cfg, resolved) - {model}):
+        candidate = _price(other)
+        if candidate.max_usd > figures.max_usd:
+            figures, model = candidate, other
     return figures, resolved, model
+
+
+def _model_kind(model: str) -> str:
+    name = model.strip().lower()
+    if name.startswith("claude-"):
+        return "anthropic"
+    if name.startswith(("gpt-", "o1", "o3", "o4")):
+        return "openai"
+    if name.startswith("deepseek-"):
+        return "deepseek"
+    return "ollama"
+
+
+def text_models_for_kind(cfg, kind: str) -> set[str]:
+    """``[text_models]`` entries that run on provider ``kind``."""
+    models = {*(getattr(cfg, "namespace_models", None) or {}).values(),
+              *(getattr(cfg, "collection_models", None) or {}).values()}
+    return {m for m in models if isinstance(m, str) and m and _model_kind(m) == kind}
 
 
 def cloud_run_decision(

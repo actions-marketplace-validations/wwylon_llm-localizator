@@ -24,6 +24,7 @@ def run_submit(args: argparse.Namespace) -> int:
         include_rejected=bool(getattr(args, "include_rejected", False)),
         keys=keys,
         tags=parse_csv_list(getattr(args, "tags", None)),
+        instruction=str(getattr(args, "instruction", "") or ""),
     ))
     _print_improve_result(result)
     return result.exit_code
@@ -40,6 +41,7 @@ def run_execute(args: argparse.Namespace) -> int:
         include_rejected=bool(getattr(args, "include_rejected", False)),
         keys=parse_csv_list(getattr(args, "keys", None)),
         tags=parse_csv_list(getattr(args, "tags", None)),
+        instruction=str(getattr(args, "instruction", "") or ""),
         inline=True,
     ))
     _print_improve_result(result)

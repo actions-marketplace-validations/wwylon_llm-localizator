@@ -24,7 +24,7 @@ from ..catalog.state import state_key
 from ..projects import ProjectConfig
 from .types import OpResult
 
-__all__ = ["cloud_gate", "cloud_session", "paying_locales", "release_cloud_hold"]
+__all__ = ["cloud_gate", "cloud_session", "paying_locales", "release_cloud_hold", "run_cap_message"]
 
 
 def paying_locales(cfg: ProjectConfig, locales: list[str]) -> list[str]:
@@ -39,6 +39,15 @@ def paying_locales(cfg: ProjectConfig, locales: list[str]) -> list[str]:
         loc for loc in locales
         if paying_cloud_kind(cfg, loc) or default_pays
     ]
+
+
+def run_cap_message(cfg: ProjectConfig, command: str, max_usd: float) -> str:
+    """Refusal text when one run's ceiling is over ``[budget] run_usd`` (ADR-190); "" when it fits or no cap."""
+    cap = float(getattr(cfg, "budget_run_usd", 0) or 0)
+    if cap <= 0 or max_usd <= cap:
+        return ""
+    return (f"cloud budget: {command} max_usd {max_usd:.4f} is over the per-run limit "
+            f"[budget] run_usd = {cap:.2f}. Send fewer keys (--keys, --limit) or raise the limit. Not sending.")
 
 
 def release_cloud_hold(cfg: ProjectConfig, hold_id: str | None) -> None:
@@ -156,6 +165,10 @@ def cloud_gate(
             max_usd += figures.max_usd
     except PricingError as exc:
         return refuse(str(exc))
+    over_run = run_cap_message(cfg, command, max_usd)
+    if over_run:
+        return refuse(over_run, {"max_usd": round(max_usd, 6),
+                                 "run_usd": float(getattr(cfg, "budget_run_usd", 0) or 0)})
     if max_usd > remaining:
         return refuse(
             f"cloud budget: {command} max_usd {max_usd:.4f} exceeds remaining "

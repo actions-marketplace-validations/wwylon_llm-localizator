@@ -128,7 +128,14 @@ def execute_documents(
     """Translate named documents for each locale. Shared by CLI and ops."""
     provider = project_provider(cfg)
     source_dir = doc_dir / cfg.source_locale
-    resolved_model = model or cfg.documents_model
+    collection = _collection_name(cfg, doc_dir)
+    resolved_model = model or (cfg.text_model_for(collection=collection) if collection else None) or cfg.documents_model
+    domain = cfg.domain
+    kind = cfg.text_type_for(collection=collection) if collection else None
+    if kind:
+        from ..pipeline.text_types import text_type_note
+
+        domain = f"{cfg.domain}. {text_type_note(kind)}"
     lines: list[str] = []
     failures = 0
     translated = 0
@@ -156,7 +163,7 @@ def execute_documents(
             result = translate_document(
                 source, target, locale, provider,
                 model=resolved_model or cfg.model_for(locale),
-                domain=cfg.domain,
+                domain=domain,
                 state=doc_state,
                 timeout_s=cfg.provider.timeout_batch_s,
                 dry_run=dry_run,
@@ -241,6 +248,28 @@ def op_documents(cfg: ProjectConfig, req: DocumentsRequest, *, report=None) -> O
             cfg, req, locales=locales, docs=docs, doc_dir=doc_dir,
             texts_by_locale=texts_by_locale, enqueue=enqueue, report=report,
         )
+
+
+def _collection_name(cfg, doc_dir: Path) -> str:
+    """Name of the configured collection whose root is ``doc_dir`` ("" when none)."""
+    if not (getattr(cfg, "collection_models", None) or getattr(cfg, "collection_types", None)):
+        return ""
+    from ..projects.collections import configured_collections
+
+    try:
+        target = Path(doc_dir).resolve()
+    except OSError:
+        return ""
+    for coll in configured_collections(cfg):
+        if coll.root is not None and Path(coll.root).resolve() == target:
+            return coll.name
+    return ""
+
+
+def _collection_model(cfg, doc_dir: Path) -> str | None:
+    """``[text_models.collections]`` model of the collection whose root is ``doc_dir`` (ADR-186)."""
+    name = _collection_name(cfg, doc_dir)
+    return cfg.text_model_for(collection=name) if name else None
 
 
 def _documents_body(

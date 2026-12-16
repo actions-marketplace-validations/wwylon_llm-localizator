@@ -16,7 +16,7 @@ def run(args: argparse.Namespace) -> int:
     cfg = resolve(args.project, args.config)
     result = op_metrics(cfg, MetricsRequest(
         by=args.by, since=args.since, locale=args.locale, locales=args.locales, fmt=args.fmt,
-        why_low=args.why_low, threshold=args.threshold,
+        why_low=args.why_low, threshold=args.threshold, models=bool(getattr(args, "models", False)),
     ))
     if args.fmt == "csv":
         if not args.by:

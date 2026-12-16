@@ -868,8 +868,16 @@ def _run_translation_locked(
     # One model for the whole job. Mid-run swaps leave keep-alive residue and
     # time out the next load on a 6 GB card (wave-2 dogfood failure).
     pin_model = cfg.model_for("")
-    pin_model, run_models = pin_run_model(
-        work, model_for=lambda item: cfg.model_for(item.locale), fallback=pin_model,
+    def _item_model(item) -> str:
+        return cfg.model_for(item.locale, item.namespace)
+
+    pin_model, run_models = pin_run_model(work, model_for=_item_model, fallback=pin_model)
+    # [text_models] (ADR-186): cloud models load nothing on this machine, so each kind of text keeps its own model.
+    # A local model in the mix keeps the one-model pin (a mid-run swap times out small GPUs).
+    from ..providers.preflight import looks_like_cloud_model
+
+    per_text_models = len(run_models) > 1 and bool(cfg.namespace_models) and all(
+        looks_like_cloud_model(m) for m in run_models
     )
     resume_locales = sorted({p.locale for p in (pending_bt_resume or [])})
     manifest = _start_manifest(cfg, work, pin_model, resume_locales)
@@ -889,7 +897,9 @@ def _run_translation_locked(
     llm_score = not defer_scoring
     phase_a_written: list[PendingScoreItem] = []
     pending_bt_resume = list(pending_bt_resume or [])
-    if len(run_models) > 1:
+    if per_text_models:
+        report(f"models per kind of text: {', '.join(sorted(run_models))}")
+    elif len(run_models) > 1:
         report(
             f"pinning one model for this run: {pin_model} "
             f"(config listed {', '.join(sorted(run_models))}; "
@@ -898,7 +908,7 @@ def _run_translation_locked(
 
     groups: dict[tuple[str, str], list[WorkItem]] = defaultdict(list)
     for item in work:
-        groups[(item.locale, pin_model)].append(item)
+        groups[(item.locale, _item_model(item) if per_text_models else pin_model)].append(item)
 
     native_notes: dict[str, dict[str, str]] = {}
     if catalog.carries_notes:
@@ -960,7 +970,7 @@ def _translate_locale_group(st: _Run, locale: str, model: str, items: list[WorkI
     from ..catalog.cloud_cost import paying_cloud_kind, resolve_translation_model
 
     cloud_kind = paying_cloud_kind(cfg, locale)
-    if cloud_kind:
+    if cloud_kind and model not in set(cfg.namespace_models.values()):
         model = resolve_translation_model(cfg, locale, cloud_kind)
     register, _style_notes = cfg.style_for(locale, model)
     if cfg.localize_prompt_for(model):

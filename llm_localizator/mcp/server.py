@@ -247,6 +247,7 @@ def build_server():
         rule 2); never pick for them. The recommendation comes from quick local checks: a configured cloud
         provider wins, then a running Ollama, otherwise "agent". It pings the local Ollama URL once and calls
         no model. Recording the choice is a separate step the user approves: `llm-localizator approach --set <id>`.
+        Returns JSON with every option, the recommended id and its reason, the probes and the current choice.
         """
         return _run("list_approaches", project)
 

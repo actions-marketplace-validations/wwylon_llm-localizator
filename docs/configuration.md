@@ -76,6 +76,43 @@ This table also drives the GPU reservation in a generated tqdaemon blueprint,
 so a model missing from the VRAM table causes blueprint generation to fail
 loudly. See [taskqueue-integration.md](taskqueue-integration.md).
 
+### `[text_models]` — a model per kind of text (ADR-186)
+
+No single model translates every text well. Short UI labels often work with a cheap model; marketing and legal text
+usually need a stronger one. Pick a model per namespace (or glob) and per collection:
+
+```toml
+[text_models.namespaces]
+marketing = "claude-sonnet-5-5"
+"legal/*" = "claude-opus-5-5"
+
+[text_models.collections]
+help = "claude-sonnet-5-5"   # a [collections.help] Markdown tree
+```
+
+These win over `[locales.models]` for that text. A collection entry wins over a namespace entry; an exact namespace
+over a glob; a longer glob over a shorter one. When every model in a run is a cloud model, each kind of text keeps its
+own model in one run. With a local model in the mix, the run still pins one model (a model swap mid-run times out
+small GPUs); run that namespace as its own job (`translate --namespace marketing`). Each model must fit the locale's
+provider; a mismatch fails at config load. Compare models on your own text first (`compare`, ADR-187).
+
+### `[text_types]` — how each kind of text is translated (ADR-188)
+
+Tag a namespace (or glob) or a collection with a kind of text. The kind adds one instruction to the prompt:
+
+```toml
+[text_types.namespaces]
+marketing = "marketing"   # idiomatic, restructured, never word for word; claims and numbers kept
+"legal/*" = "legal"       # precise and complete; no paraphrase
+settings = "ui"           # short, usual local UI wording
+
+[text_types.collections]
+help = "docs"             # plain sentences; code, commands and names unchanged
+```
+
+Kinds: `ui`, `marketing`, `legal`, `docs`. The validators are the same for every kind. Pair a kind with a model in
+`[text_models]`; machine output for `marketing` and `legal` is still a draft for a human to approve.
+
 ### `[locales.roles.<locale>]`
 
 Optional per-locale translator / judge roles ([ADR-21](decisions/ADR-21-locale-model-roles.md)).
@@ -305,6 +342,7 @@ variables are `LLM_LOCALIZATOR_OPENAI_COMPAT_API_KEY`, then
 | Field | Default | Notes |
 |-------|---------|-------|
 | `monthly_usd` | `0` | Cloud stays on the local provider until this is above 0. |
+| `run_usd` | `0` | Most one run may spend: a translate, improve, review or rescore run whose worst-case quote is above this is refused before anything is sent. `0` = no per-run limit (ADR-190). |
 | `mode` | `"on_request"` | `on_request` spends only for `--keys` (translate, improve, review, rescore). `dynamic` may send every due string whose ceiling fits the remainder. |
 | `output_expansion` | `2.0` | Output-token multiplier used only for the pre-flight ceiling. |
 | `thinking_tokens` | `1024` | Extra output tokens per request for adaptive-thinking models. Not the model's max output. |

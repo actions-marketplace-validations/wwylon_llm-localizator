@@ -50,7 +50,7 @@ _GROUPS = {
         "release-diff", "migrate-state",
     ),
     "Glossary and terms": ("glossary-propose", "glossary-learn", "term-report", "impact", "normalize"),
-    "Reports": ("report", "metrics", "analytics", "estimate-cost", "org"),
+    "Reports": ("report", "metrics", "analytics", "estimate-cost", "compare", "org"),
     "Project": (
         "guide", "init", "projects", "rename-placeholder", "hard-keys", "source-diff",
         "source-review-queue", "open-pr", "acknowledge-flush", "bakeoff",

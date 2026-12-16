@@ -491,6 +491,15 @@ def _check_key(ck: _KeyChecks, standard, ns: str, key: str, src, locale: str, ta
                 failure.message, path,
             ))
 
+    # V54 runs without the advisory flags: it is already limited to [text_types] marketing / docs (ADR-191).
+    text_type = cfg.text_type_for(ns) if hasattr(cfg, "text_type_for") else None
+    if text_type and isinstance(translated, str) and isinstance(src, str):
+        from ..core.literalness import check_mirrored_structure
+
+        mirrored = check_mirrored_structure(src, translated, text_type)
+        if mirrored:
+            report.findings.append(Finding("V54", SEVERITY_WARNING, locale, ns, key, mirrored, path))
+
     if state is not None:
         if entry is not None:
             if needs_translation(src, entry, **notes.stale_args(ns, key)):

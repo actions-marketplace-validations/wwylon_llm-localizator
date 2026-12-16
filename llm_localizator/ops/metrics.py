@@ -93,6 +93,49 @@ def _why_low(cfg: ProjectConfig, req: MetricsRequest, locales: list[str]) -> OpR
     )
 
 
+def _human_approved(entry: dict | None) -> bool:
+    """Verified by someone other than the agent that wrote it (an agent's self-stamp is not a review)."""
+    from ..catalog.state import awaiting_approval, is_verified
+
+    return bool(entry) and is_verified(entry) and not awaiting_approval(entry)
+
+
+def _model_report(cfg: ProjectConfig, locales: list[str], since) -> OpResult:
+    """``metrics --models``: per kind of text, which model people had to edit least (ADR-192)."""
+    from ..pipeline.metrics import MIN_REVIEWED_FOR_PICK, compute_model_metrics, recommend_models
+    from ..pipeline.recording import provenance_stores
+
+    store = HistoryStore(cfg.history_root())
+    state = provenance_stores(cfg).state
+
+    def kind_of(ns: str) -> str:
+        return cfg.text_type_for(ns) or ""
+
+    rows: list[dict] = []
+    for locale in locales:
+        events = [event for _sk, event, _raw in store.iter_events(locale)]
+        rows.extend(compute_model_metrics(
+            locale, events, kind_of=kind_of, since=since,
+            verified=lambda ns, key, _loc=locale: _human_approved(state.entry(_loc, ns, key)),
+        ))
+    picks = recommend_models(rows)
+    lines = [f"{'locale':<8}{'kind':<11}{'model':<28}{'reviewed':>9}{'edited':>8}{'edit rate':>11}"]
+    lines += [f"{r['locale']:<8}{r['kind']:<11}{r['model'][:27]:<28}{r['reviewed']:>9}{r['edited']:>8}"
+              f"{_fmt(r['editRate'], True):>11}" for r in rows]
+    lines.append("")
+    lines += [f"{p['locale']} {p['kind']}: {p['model'] or '-'} ({p['reason']})" for p in picks]
+    if not rows:
+        summary = ("no data yet: no machine translation has been reviewed by a person "
+                   "(edited or verified); use `compare` to try models first")
+    else:
+        chosen = sum(1 for p in picks if p["model"])
+        summary = (f"{len(rows)} model/kind row(s); a pick for {chosen} of {len(picks)} language and kind "
+                   f"pair(s) (needs {MIN_REVIEWED_FOR_PICK} reviewed keys)")
+    return OpResult(ok=True, exit_code=0, command="metrics", summary=summary, lines=lines,
+                    data={"since": None if since is None else since.isoformat(), "models": rows,
+                          "recommendations": picks, "minimumReviewed": MIN_REVIEWED_FOR_PICK})
+
+
 def op_metrics(cfg: ProjectConfig, req: MetricsRequest, *, catalog=None) -> OpResult:
     now = datetime.now(timezone.utc)
     try:
@@ -102,6 +145,8 @@ def op_metrics(cfg: ProjectConfig, req: MetricsRequest, *, catalog=None) -> OpRe
     locales = list(req.locales or ([req.locale] if req.locale else cfg.active_targets()))
     if req.why_low:
         return _why_low(cfg, req, locales)
+    if req.models:
+        return _model_report(cfg, locales, since)
     cat = catalog or build_catalog(
         cfg.catalog_format, cfg.root, cfg.catalog_path, cfg.source_locale,
     )

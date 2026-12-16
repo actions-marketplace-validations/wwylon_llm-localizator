@@ -243,13 +243,14 @@ class ReportRoutesMixin:
         if locale and self._locale_guard([locale]):
             return
         why_low = one("why_low", "") in ("1", "true")
-        # Default dashboard metrics (no by/since/locale/why_low) share a cache.
-        if not by and not since and not locale and not why_low:
+        models = one("models", "") in ("1", "true")
+        # Default dashboard metrics (no by/since/locale/why_low/models) share a cache.
+        if not by and not since and not locale and not why_low and not models:
             with span("metrics"):
                 return self._send(self._filter_locale_payload(cached_metrics(st), st.cfg.targets))
         result = op_metrics(
             st.cfg,
-            MetricsRequest(by=by, since=since, locale=locale, why_low=why_low),
+            MetricsRequest(by=by, since=since, locale=locale, why_low=why_low, models=models),
             catalog=st.catalog,
         )
         if by and result.ok and one("format", "") == "csv":

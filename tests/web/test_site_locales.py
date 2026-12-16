@@ -84,16 +84,17 @@ def test_every_format_page_is_built_translated_and_linked(tmp_path) -> None:
             assert re.search(r"<title>(.*?)</title>", html).group(1) != re.search(r"<title>(.*?)</title>", en).group(1)
 
 
-def test_every_roadmap_item_is_translated_in_every_site_language() -> None:
+def test_every_roadmap_item_is_translated_in_every_published_language() -> None:
+    """Only published languages need every item; retired ones may lag until a native speaker approves them."""
     import json
 
     from llm_localizator.web.marketing_sections import _ROADMAP, _ROADMAP_I18N, roadmap_items
 
     ids = {i["id"] for i in json.loads(_ROADMAP.read_text(encoding="utf-8"))["items"]}
     i18n = json.loads(_ROADMAP_I18N.read_text(encoding="utf-8"))
-    assert set(i18n) == set(ALL_SITE_LOCALES) - {"en"}
+    assert set(i18n) <= set(ALL_SITE_LOCALES) - {"en"}
     en = {i["id"]: i["detail"] for i in roadmap_items("en")}
-    for loc in ALL_SITE_LOCALES[1:]:
+    for loc in SITE_LOCALES[1:]:
         assert set(i18n[loc]) == ids, loc
         for item in roadmap_items(loc):
             assert item["detail"] != en[item["id"]], (loc, item["id"])

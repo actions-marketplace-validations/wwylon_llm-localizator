@@ -635,8 +635,11 @@ def validate_translation_detailed(
     check_untranslated: bool = True,
     check_typography: bool = True,
     standard: MessageStandard | None = None,
+    text_type: str | None = None,
 ) -> tuple[bool, list[ValidationFailure]]:
     """Structured validation result for APIs and import.
+
+    ``text_type`` is the key's ``[text_types]`` kind; marketing and docs add the V54 structure hint (ADR-191).
 
     Advisory flags default to on (import/web blur). Pipeline validate passes
     subsets when Length/Script/Digraphs are toggled independently.
@@ -698,6 +701,12 @@ def validate_translation_detailed(
     meta = check_translator_meta(en_val, translated)
     if meta:
         warnings.append(ValidationFailure("V44", meta, severity="warning"))
+    if text_type:
+        from .literalness import check_mirrored_structure
+
+        mirrored = check_mirrored_structure(en_val, translated, text_type)
+        if mirrored:
+            warnings.append(ValidationFailure("V54", mirrored, severity="warning"))
     return True, warnings
 
 

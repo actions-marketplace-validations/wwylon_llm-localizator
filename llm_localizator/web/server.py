@@ -925,6 +925,7 @@ class _Handler(ResponseMixin, GetRoutesMixin, AuthRoutesMixin, PostRoutesMixin, 
             and not body.get("locale")
             and not body.get("locales")
             and not body.get("why_low")
+            and not body.get("models")
         ):
             return self._send(cached_metrics(st))
         if bool(body.get("stream")) and is_streamable(cmd):
