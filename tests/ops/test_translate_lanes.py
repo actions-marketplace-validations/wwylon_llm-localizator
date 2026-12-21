@@ -34,3 +34,22 @@ def test_queued_translate_carries_the_lane(project_root, make_config, monkeypatc
     op_mod._submit(cfg, TranslateRequest(locales=["pl"], plain_only=True))
     assert seen.get("--plain-only") == "true"
     assert "--icu-only" not in seen
+
+
+def test_queued_translate_carries_the_engine(project_root, make_config, monkeypatch) -> None:
+    """`translate --engine X` must reach the queued run, not only this process."""
+    from tests.conftest import setup_project
+
+    setup_project(project_root, {"greet": "Hello"})
+    cfg = make_config(project_root)
+    seen: dict = {}
+
+    def fake_enqueue(cfg_, job, overrides, namespaces, *, locales):
+        seen.update(overrides)
+        return True, ["queued"], ["t1"]
+
+    monkeypatch.setattr(op_mod, "enqueue_namespace_jobs", fake_enqueue)
+    monkeypatch.setattr(op_mod, "check_ollama_model", lambda *a, **k: None)
+    monkeypatch.setenv("LLM_LOCALIZE_ENGINE", "local-4gb")
+    op_mod._submit(cfg, TranslateRequest(locales=["pl"]))
+    assert seen.get("--engine") == "local-4gb"

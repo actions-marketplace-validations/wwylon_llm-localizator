@@ -371,3 +371,12 @@ def test_thinking_model_gets_room_for_thinking_in_max_tokens() -> None:
     )
     assert payload["max_tokens"] == THINKING_MIN_MAX_TOKENS
     assert "temperature" not in payload and payload["output_config"] == {"effort": "low"}
+
+
+def test_missing_key_says_key_not_server(monkeypatch) -> None:
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    p = AnthropicProvider(api_key="")
+    with pytest.raises(ProviderError) as exc:
+        p.ensure_ready("claude-haiku-5-5")
+    assert "key missing" in str(exc.value)
+    assert "model server" not in str(exc.value)

@@ -72,6 +72,10 @@ class Provider(abc.ABC):
         with a real generate warmup.
         """
         if not self.health_check():
+            missing_key = getattr(self, "_missing_key_message", None)
+            if missing_key is not None and not getattr(self, "api_key", "set"):
+                # Cloud backends are "unreachable" only because the key is absent: say that, not "start the server".
+                raise ProviderError(missing_key())
             raise ProviderError(
                 f"{self.name} is not reachable. Start the model server and retry."
             )

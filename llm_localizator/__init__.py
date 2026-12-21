@@ -10,4 +10,4 @@ filesystem access, no network. Terminal setup happens in ``llm_localizator.cli``
 
 from __future__ import annotations
 
-__version__ = "0.6.9"
+__version__ = "0.6.10"
