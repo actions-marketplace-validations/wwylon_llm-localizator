@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.6.10] - 2026-12-21
+
+### Added
+
+- The website's Tools and For coding agents pages explain that long jobs can run in tqdaemon (optional task queue).
+
+### Fixed
+
+- A cloud model with no API key now says the key is missing, instead of "not reachable, start the model server".
+- `translate --engine X` now passes the engine to the queued run; before, the queued run used the configured engine.
+
 ## [0.6.9] - 2026-12-15
 
 ### Changed

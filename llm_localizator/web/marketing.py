@@ -878,11 +878,24 @@ def render_tools(*, app_port: int = DEFAULT_APP_PORT, site: StaticSite | None = 
         '<select id="tool-model"></select>'
         '<p id="tool-cost" role="status"></p>'
         f'<p>{escape(_t(labels, "mkt_tools_prices").format(as_of=PRICE_AS_OF))}</p></section>'
+        f"{_tqdaemon_card(labels, 'mkt_tq_body')}"
         f"<script>{script}</script>"
         "</main>"
     )
     return _public_chrome(
         "tools", _t(labels, "mkt_free_tools"), main, app_port=app_port, site=site,
+    )
+
+
+TQDAEMON_URL = "https://tqdaemon.dev/"
+
+
+def _tqdaemon_card(labels: dict[str, str], body_key: str) -> str:
+    """Card telling readers that long jobs can run in tqdaemon (optional queue)."""
+    return (
+        f'<section class="card" id="tqdaemon"><h2>{escape(_t(labels, "mkt_tq_title"))}</h2>'
+        f"<p>{escape(_t(labels, body_key))}</p>"
+        f'<p><a href="{TQDAEMON_URL}" rel="noopener">{escape(_t(labels, "mkt_tq_link"))}</a></p></section>'
     )
 
 
@@ -895,13 +908,14 @@ def _topic_page(
     meta_key: str,
     app_port: int,
     site: StaticSite | None,
+    extra: str = "",
 ) -> str:
-    """Simple keyword landing: h1, lede, then one section per body key."""
+    """Simple keyword landing: h1, lede, then one section per body key (plus optional ready-made ``extra`` HTML)."""
     labels = _mkt_labels()
     sections = "".join(
         f"<section class=\"card\"><p>{escape(_t(labels, key))}</p></section>"
         for key in body_keys
-    )
+    ) + extra
     cta = (
         f'<p><a class="btn btn-primary" href="{escape(_page_href(site, "landing"))}">'
         f'{escape(_t(labels, "mkt_try_demo"))}</a></p>'
@@ -959,6 +973,7 @@ def render_for_coding_agents(*, app_port: int = DEFAULT_APP_PORT, site: StaticSi
         body_keys=["mkt_agents_body_1", "mkt_agents_body_2", "mkt_agents_body_3"],
         meta_key="mkt_agents_meta",
         app_port=app_port, site=site,
+        extra=_tqdaemon_card(_mkt_labels(), "mkt_tq_agents_body"),
     )
 
 

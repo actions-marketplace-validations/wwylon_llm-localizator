@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import os
 from collections.abc import Callable
 from pathlib import Path
 
@@ -34,6 +35,9 @@ def _submit(cfg: ProjectConfig, req: TranslateRequest) -> OpResult:
     overrides: dict[str, str] = {}
     if req.model:
         overrides["--model"] = req.model
+    engine = os.environ.get("LLM_LOCALIZE_ENGINE", "").strip()
+    if engine:  # `translate --engine X` sets this in-process; the queued run must get it too
+        overrides["--engine"] = engine
     if req.batch_size and req.batch_size != DEFAULT_BATCH_SIZE:
         overrides["--batch-size"] = str(req.batch_size)
     if req.keys:
