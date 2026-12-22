@@ -1,7 +1,7 @@
 # Maintainer: <the human who submits this to the AUR>
 pkgname=python-llm-localizator
 _name=llm_localizator
-pkgver=0.6.10
+pkgver=0.6.11
 pkgrel=1
 pkgdesc="Local-LLM localisation: translate, validate and scan message catalogues"
 arch=('any')
@@ -11,7 +11,7 @@ depends=('python>=3.12' 'python-yaml' 'python-tomlkit')
 optdepends=('python-mcp: MCP server (llm-localizator mcp)')
 makedepends=('python-build' 'python-installer' 'python-hatchling')
 source=("https://files.pythonhosted.org/packages/source/l/${_name}/${_name}-${pkgver}.tar.gz")
-sha256sums=('2995b8ba0a76301b9d887dfa91fb538430dfd135e4e046e2c9e5933fce1a7d20')
+sha256sums=('cc037ce072ce902e7cb36a78f7e81ec9f5949e9e7fd9fa8d40bbdf156c40bd03')
 
 build() {
   cd "${_name}-${pkgver}"

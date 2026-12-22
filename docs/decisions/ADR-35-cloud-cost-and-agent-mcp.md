@@ -18,3 +18,7 @@ The agent MCP is an operator interface over `ops/`. It is not the content API
 
 Rejected: a background poller, pricing the model's maximum output as the
 ceiling, and accepting API keys as MCP arguments.
+
+**Amended 2026-12-22 (owner):** when the budget is used up during a run, the run stops at the next batch. Finished texts are
+saved, the rest waits; it does not switch to a local model partway. When `[provider]` is itself a paid cloud, a missing
+or used-up budget refuses the run, because there is no local provider to stay on. A cloud kind on a loopback address is not paid.

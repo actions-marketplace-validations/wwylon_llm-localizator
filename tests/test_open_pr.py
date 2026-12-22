@@ -32,7 +32,7 @@ def _event(name=None, model="m1", provider="ollama", ts="2026-10-20T10:00:00Z"):
 
 
 class Fake:
-    def __init__(self, status=" M m/de/app.json\n", fail=None):
+    def __init__(self, status=" M m/de/app.json\0", fail=None):
         self.calls, self.status, self.fail = [], status, fail
 
     def __call__(self, argv, cwd):
@@ -67,8 +67,8 @@ def test_plan_writes_nothing_and_lists_files(tmp_path, monkeypatch):
     res = op_open_pr(cfg, OpenPrRequest(), fake)
     assert res.ok and res.data["files"] == ["m/de/app.json"]
     assert res.data["branch"].startswith("l10n/")
-    assert all(c[:2] in (["git", "status"], ["git", "log"]) for c in fake.calls)
-    assert fake.calls[0][-1] == "m"  # only the catalogue directory is asked about
+    assert all(c[:2] in (["git", "status"], ["git", "log"], ["git", "rev-parse"]) for c in fake.calls)
+    assert fake.calls[1][-1] == "m"  # only the catalogue directory is asked about
 
 
 def test_open_needs_confirm_then_runs_the_steps_in_order(tmp_path, monkeypatch):
@@ -78,7 +78,7 @@ def test_open_needs_confirm_then_runs_the_steps_in_order(tmp_path, monkeypatch):
     res = op_open_pr(cfg, OpenPrRequest(action="open", confirm=True), fake)
     assert res.ok and res.data["url"] == "https://example.test/pr/7"
     verbs = [c[1] if c[0] == "git" else "gh" for c in fake.calls]
-    assert verbs == ["status", "log", "checkout", "add", "commit", "push", "gh"]
+    assert verbs == ["rev-parse", "status", "log", "checkout", "add", "commit", "push", "gh"]
     add = next(c for c in fake.calls if c[:2] == ["git", "add"])
     assert add[-2:] == ["--", "m/de/app.json"]  # by path, never -A
 

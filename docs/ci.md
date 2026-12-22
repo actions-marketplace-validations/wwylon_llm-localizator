@@ -17,10 +17,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: wwylon/llm-localizator/.github/actions/check@v0.6.11
+      - uses: wwylon/llm-localizator/.github/actions/check@v0.6.12
         with:
           # path: "."                       # directory with .llm-localize.toml
-          # package: "llm_localizator==0.6.11"
+          # package: "llm_localizator==0.6.12"
           # validate-args: "--format github --strict"
           # hardcoded: "true"
           # hardcoded-args: "--format json"
@@ -43,7 +43,7 @@ On pull requests, fetch enough history for `--changed-only` / `--since` if you u
 - uses: actions/checkout@v4
   with:
     fetch-depth: 0
-- uses: wwylon/llm-localizator/.github/actions/check@v0.6.11
+- uses: wwylon/llm-localizator/.github/actions/check@v0.6.12
   with:
     hardcoded-args: "--changed-only --since origin/${{ github.base_ref }} --format json"
 ```

@@ -8,6 +8,8 @@ from __future__ import annotations
 import re
 import subprocess
 
+import tomlkit
+
 from ..catalog.action_log import log_action
 from ..catalog.io import atomic_write_text
 from ..catalog.mutation_lock import project_mutation_lock
@@ -479,21 +481,12 @@ def set_translate_enabled(st: AppState, enabled: bool) -> dict:
     # Full TOML read-modify-write under the project mutation lock (callers may
     # already hold it — ADR-24 locks are re-entrant in-process).
     with project_mutation_lock(st.cfg):
-        text = config_path.read_text(encoding="utf-8")
-        flag = "true" if enabled else "false"
-        if re.search(r"^\s*enabled\s*=", text, re.MULTILINE):
-            new_text = re.sub(
-                r"(^\s*enabled\s*=\s*)(true|false)",
-                rf"\g<1>{flag}",
-                text,
-                count=1,
-                flags=re.MULTILINE,
-            )
-        elif "[translate]" in text:
-            new_text = text.replace("[translate]", f"[translate]\nenabled = {flag}", 1)
-        else:
-            new_text = text.rstrip() + f"\n\n[translate]\nenabled = {flag}\n"
-        atomic_write_text(config_path, new_text)
+        # By table, not by the first "enabled =" in the file: that could be [git_host] (code health B11).
+        doc = tomlkit.parse(config_path.read_text(encoding="utf-8"))
+        if "translate" not in doc:
+            doc["translate"] = tomlkit.table()
+        doc["translate"]["enabled"] = bool(enabled)
+        atomic_write_text(config_path, tomlkit.dumps(doc))
     if not enabled:
         try:
             from ..projects.taskqueue import TASK_IDS, _tq_command

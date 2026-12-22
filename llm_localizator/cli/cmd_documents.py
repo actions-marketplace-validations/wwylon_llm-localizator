@@ -56,6 +56,7 @@ def run_submit(args: argparse.Namespace, job: str) -> int:
             submit=not bool(getattr(args, "dry_run", False)),
             keys=parse_csv_list(getattr(args, "keys", None)),
             namespace=getattr(args, "namespace", None),
+            batch_size=getattr(args, "batch_size", None) or ReviewRequest.batch_size,
         ))
         if result.summary:
             print(result.summary)

@@ -131,7 +131,8 @@ def test_own_hold_is_not_counted_twice(tmp_path: Path, monkeypatch) -> None:
     assert store.remaining(5.0) == pytest.approx(2.0)
     assert store.remaining(5.0, exclude_hold=hold) == pytest.approx(5.0)
 
-    cfg = SimpleNamespace(budget_mode="dynamic", budget_monthly_usd=5.0, budget_root=lambda: tmp_path)
+    cfg = SimpleNamespace(budget_mode="dynamic", budget_monthly_usd=5.0, budget_root=lambda: tmp_path,
+                          provider=SimpleNamespace(kind="ollama", url=""))
     monkeypatch.setattr(cloud_cost, "paying_cloud_kind", lambda c, loc: "anthropic")
     monkeypatch.setattr(
         cloud_cost, "quote_locale",

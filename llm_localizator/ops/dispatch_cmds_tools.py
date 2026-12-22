@@ -289,7 +289,7 @@ def _cmd_find_replace(cfg: ProjectConfig, body: dict, report: Reporter | None) -
     return op_find_replace(cfg, FindReplaceRequest(
         locale=body.get("locale") or (list(body.get("locales") or [""])[0]),
         find=body.get("find") or "", replace=body.get("replace") or "",
-        namespace=body.get("namespace") or None,
+        namespace=body.get("namespace") or None, namespaces=body.get("namespaces") or None,
         case_sensitive=bool(body.get("case_sensitive")),
         keys=keys or None, dry_run=bool(body.get("dry_run")), confirm=bool(body.get("confirm")),
     )).to_dict()
@@ -302,7 +302,7 @@ def _cmd_bulk_clear(cfg: ProjectConfig, body: dict, report: Reporter | None) -> 
         locales = [p.strip() for p in locales.split(",") if p.strip()]
     return op_bulk_clear(cfg, BulkClearRequest(
         locale=body.get("locale"), locales=locales or None,
-        namespace=body.get("namespace"),
+        namespace=body.get("namespace"), namespaces=body.get("namespaces") or None,
         stale_to_source=bool(body.get("stale_to_source")),
         purge_machine_older_than=int(older) if older not in (None, "") else None,
         invalid=bool(body.get("invalid")), latin_leftover=bool(body.get("latin_leftover")),

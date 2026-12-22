@@ -16,6 +16,7 @@ def test_submit_passes_the_collection_dir(tmp_path, make_config, monkeypatch) ->
     (rules / "en" / "euchre.md").write_text("# Euchre\n\nPlay.\n", encoding="utf-8")
     cfg = make_config(tmp_path, targets=["pl"])
     seen = {}
+    monkeypatch.setattr(docs_mod, "tq_available", lambda: True)
     monkeypatch.setattr(docs_mod, "submit", lambda cfg_, job, ov: seen.update(job=job, ov=ov) or _Outcome())
     result = docs_mod.op_documents(cfg, DocumentsRequest(locales=["pl"], doc_dir=str(rules), submit=True))
     assert result.ok, result.summary

@@ -6,6 +6,41 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.6.12] - 2026-12-22
+
+### Fixed
+
+- **Lost data.** A branch can no longer be called `.` or start with `/`: deleting such a branch removed the work of every
+  branch or a folder outside the project. A project name with `../` is refused. Several projects registered at the
+  same moment are all kept. `push-strings` keeps keys another person saves at the same time. Find and replace no longer
+  shifts its replacement in texts with `İ`. A queued job is removed only when the queue clearly says it failed.
+- **Cloud spend and privacy.** Settings with the wrong type are errors: `allow_cloud = "false"` used to switch the cloud on,
+  and `monthly_usd = nan` removed the limit. A project whose main provider is a paid cloud no longer calls it without
+  a budget or after the budget is used up. When the budget runs out during a translation, the run stops at the next batch; finished
+  texts are saved and the rest waits. A language or scorer set to another provider no longer sends its
+  texts and key to the main provider's address, and a custom OpenAI address no longer uses OpenAI's own batch service. Improve,
+  review and rescore no longer count their own reservation against themselves.
+- **People's work.** `set` (used by agents) no longer replaces a text that is locked, or that a person wrote or approved,
+  unless you pass `--force`; `adopt` leaves such texts alone too. A text locked while a run is working is not
+  overwritten. The second attempt at a complex plural text is checked before it is saved. In the editor, text typed while a
+  save is under way is kept, and changing the language clears the selection. The Workflow page no longer drops edits made while it loads.
+- **More than you asked for.** Queued `documents --doc` translates only that document, and a queued review of two sections
+  covers only these two. A workflow whose languages do not include the one you ask for is refused instead of
+  running on all. `sync --dry-run` runs here and queues nothing. The editor's clear, re-check and replace actions follow the section
+  filter. Keyboard shortcuts act once, not once per visit to the page.
+- **Access.** Changing a source text needs access to the source language. A person with no usable language can no
+  longer start an operation on all of them. The last Admin cannot be demoted or denied. The "pause translation" switch
+  changes only `[translate] enabled`, not the first `enabled` in the file.
+- **Quiet failures.** Approving or locking several texts shows how many failed and why, and keeps those selected. `check --locales`
+  with an unknown language exits 64 instead of passing. `--since` with a name git does not know is an error, and changed files are
+  found when the project is a subfolder of the repository; `open-pr` works from a subfolder too.
+- `documents` runs in this process when the queue tool is not installed, like the other model commands.
+
+### Changed
+
+- A project with a paid cloud as `[provider]` needs `[budget] monthly_usd` above 0. A cloud kind at an address on this computer
+  (LM Studio) is not paid and needs none.
+
 ## [0.6.11] - 2026-12-22
 
 ### Fixed

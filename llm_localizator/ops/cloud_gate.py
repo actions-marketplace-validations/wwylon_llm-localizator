@@ -17,7 +17,7 @@ from contextlib import contextmanager
 from typing import Iterator
 
 from ..catalog import build_catalog
-from ..catalog.budget import BudgetStore
+from ..catalog.budget import BudgetStore, active_hold
 from ..catalog.cloud_cost import CLOUD_KINDS, paying_cloud_kind, quote_locale
 from ..catalog.pricing import PricingError
 from ..catalog.state import state_key
@@ -83,7 +83,9 @@ def cloud_session(
         batch_size=batch_size, take_hold=take_hold, texts_by_locale=texts_by_locale,
     )
     try:
-        yield blocked
+        # Checks and spend inside the run see its own reservation, so it is not counted twice (code health B6).
+        with active_hold(hold_id):
+            yield blocked
     finally:
         release_cloud_hold(cfg, hold_id)
 

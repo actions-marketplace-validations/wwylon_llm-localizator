@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from ..catalog import catalog_for
 from ..catalog.mutation_lock import project_mutation_lock
-from ..catalog.state import src_hash
+from ..catalog.state import is_locked, is_protected, src_hash
 from ..core.quality import score_translation
 from ..pipeline.candidates import validate_candidate
 from ..pipeline.recording import provenance_stores, record_candidate
@@ -76,18 +76,35 @@ def op_set(
                             data={"reason": reason})
         checked = text.strip()
         lines.append(f"written despite the gate (--force): {reason}")
+    with project_mutation_lock(cfg):
+        return _write(cfg, catalog, source, glossary, locale=locale, key=key, ns=ns, bare=bare, checked=checked,
+                      by=by, model=model, force=force, reason=reason, lines=lines)
+
+
+def _write(
+    cfg: ProjectConfig, catalog, source: dict, glossary, *, locale: str, key: str, ns: str, bare: str, checked: str,
+    by: str, model: str | None, force: bool, reason: str | None, lines: list[str],
+) -> OpResult:
+    """Read, decide and write under one lock, so an approval given meanwhile is seen."""
+    command = "set"
     previous = catalog.load(locale, ns).get(bare)
     stores = provenance_stores(cfg)
+    entry = stores.state.entry(locale, ns, bare)
     confirm = False
     if previous == checked:
         # Same text, recorded against older English: setting it again confirms it for the current source, so it
         # stops counting as stale. Unrecorded text is ``adopt``'s job; anything else has nothing to do.
-        entry = stores.state.entry(locale, ns, bare)
         if entry is None or entry.get("src_sha") == src_hash(source[bare]):
             return OpResult(ok=True, exit_code=0, command=command,
                             summary=f"{locale} {key}: unchanged", lines=lines,
                             data={"key": key, "locale": locale, "text": checked, "changed": False})
         confirm = True
+    if not force and (is_locked(entry) or (by == "agent" and is_protected(entry))):
+        # An agent used to replace a person's text without a word (code health O5).
+        why = "locked" if is_locked(entry) else "written or approved by a person"
+        return OpResult(ok=False, exit_code=1, command=command,
+                        summary=f"{locale} {key} is {why}; pass --force to replace it", lines=lines,
+                        data={"reason": "protected", "key": key, "locale": locale})
     quality = score_translation(source[bare], checked, locale, glossary)
     with project_mutation_lock(cfg):
         if not confirm:

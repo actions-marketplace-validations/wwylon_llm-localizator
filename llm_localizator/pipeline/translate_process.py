@@ -478,7 +478,13 @@ def _process_translation(st: _Run, lc: _Loc, idx: int, item, translated, llm_ite
                 register, report, glossary=item_glossary,
             )
             if retried is not None:
-                translated, reason = retried, None
+                # The same gate as the first answer: the retry used to be saved unchecked (code health A5).
+                translated, reason = _candidate(cfg,
+                    item.source, retried, locale, item_glossary,
+                    placeholder_mask=payloads[idx].placeholder_mask,
+                    frame_samples=payloads[idx].frame_samples,
+                    check_html=True if payloads[idx].html else None,
+                )
         if translated is None and reason:
             report(f"    RETRY: {item.namespace}.{item.key}/{locale} -- {reason}")
             translated, reason = _retry_rejected(

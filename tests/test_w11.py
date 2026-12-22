@@ -31,13 +31,18 @@ LOCALES = ROOT / "llm_localizator" / "web" / "locales"
 SERVER = ROOT / "llm_localizator" / "web" / "server.py"
 
 
+def _without_versions(html: str) -> str:
+    """Asset links end in ``v=<file time>``, whose digits can hold any number."""
+    return re.sub(r"([?&](?:amp;)?v=)[\w.-]+", r"\1", html)
+
+
 def test_landing_formats_match_registry() -> None:
     html = render_landing(app_port=8770)
     shown = re.findall(r'data-format="([^"]+)"', html)
     assert shown
     assert set(shown) <= set(KNOWN_FORMATS)
     assert set(shown) == set(format_ids())
-    assert "411" not in html
+    assert "411" not in _without_versions(html)
     assert "feature-card card" in html
     assert "Hardcoded-string finder" in html
     assert "review studio" in html
@@ -359,7 +364,7 @@ def test_marketing_server_is_read_only() -> None:
             html = resp.read().decode("utf-8")
         assert 'data-page="landing"' in html
         assert f"http://127.0.0.1:{DEFAULT_PORT}/app" in html
-        assert "411" not in html
+        assert "411" not in _without_versions(html)
 
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/static/app.css") as resp:
             assert b"--color-accent" in resp.read()

@@ -179,7 +179,8 @@ url = "http://192.168.1.42:11434"
 
 `[locales.providers]` values are provider **ids** when that id exists; otherwise
 they remain kind strings (legacy). `provider_for_locale` uses the resolved
-entry’s URL and kind. OpenAI-compat / LM Studio is `kind = "openai"` with a
+entry’s URL and kind. A bare kind uses `[provider] url` only when it is the same kind as `[provider]`;
+otherwise it uses its own default address. OpenAI-compat / LM Studio is `kind = "openai"` with a
 custom `url`.
 
 ### `[prompt]`
@@ -341,7 +342,7 @@ variables are `LLM_LOCALIZATOR_OPENAI_COMPAT_API_KEY`, then
 
 | Field | Default | Notes |
 |-------|---------|-------|
-| `monthly_usd` | `0` | Cloud stays on the local provider until this is above 0. |
+| `monthly_usd` | `0` | Cloud stays on the local provider until this is above 0. When `[provider]` itself is a paid cloud there is nothing local to stay on, so the run is refused, also once the budget is used up. A run that uses up the budget stops at the next batch: finished texts are saved, the rest waits. A cloud kind on `localhost` (LM Studio) is not paid. |
 | `run_usd` | `0` | Most one run may spend: a translate, improve, review or rescore run whose worst-case quote is above this is refused before anything is sent. `0` = no per-run limit (ADR-190). |
 | `mode` | `"on_request"` | `on_request` spends only for `--keys` (translate, improve, review, rescore). `dynamic` may send every due string whose ceiling fits the remainder. |
 | `output_expansion` | `2.0` | Output-token multiplier used only for the pre-flight ceiling. |
@@ -635,7 +636,7 @@ require = "verified"
 
 | Field | Default | Notes |
 |-------|---------|-------|
-| `allow_cloud` | `false` | Lets cloud providers run when a budget is set. Without it a cloud kind falls back to the local provider. Dogfood ships named cheap-cloud providers (`anthropic_haiku`, `openai_luna`, `deepseek_flash`) with `allow_cloud = false` until you opt in. |
+| `allow_cloud` | `false` | `true` or `false` without quotes; a quoted value is an error, as for every on/off setting. Lets cloud providers run when a budget is set. Without it a cloud kind falls back to the local provider. Dogfood ships named cheap-cloud providers (`anthropic_haiku`, `openai_luna`, `deepseek_flash`) with `allow_cloud = false` until you opt in. |
 | `local_only` | `false` | Hard block ([ADR-69](decisions/ADR-69-local-only.md)). Loading fails if `allow_cloud = true`, if any `[provider]` / `[providers.<id>]` uses a cloud kind, if an Ollama URL is not `localhost`/loopback, or if `[notify] webhook` is not loopback. A provider built for a cloud kind raises instead of falling back. |
 
 Example (env keys only — never put secrets in TOML):

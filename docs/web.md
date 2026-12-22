@@ -404,7 +404,8 @@ reload (amber until then, green after).
 
 In the source language (English here) you fix the source text itself (`POST /api/live/save-source`, the
 same in a consumer app). Its translations then show as outdated (stale) for review. The parts in curly
-braces must stay the same, because the code fills them in; an empty text is refused.
+braces must stay the same, because the code fills them in; an empty text is refused. With accounts on, a person
+needs access to the source language for this; people limited to other languages get an error.
 
 Texts marked with `data-i18n` are always clickable. Texts built in JavaScript are found by matching their
 whole text against the catalogue, so a text with filled-in values (`3 waiting`) or one inside a longer

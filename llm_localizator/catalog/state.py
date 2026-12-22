@@ -197,6 +197,15 @@ def is_locked(entry: dict | None) -> bool:
     return bool(entry) and entry.get("locked") is True
 
 
+def is_protected(entry: dict | None) -> bool:
+    """A person decided this text: locked, typed by a person, or approved by one (not an agent's own stamp)."""
+    if not entry:
+        return False
+    if is_locked(entry) or entry.get("status") == "human":
+        return True
+    return is_verified(entry) and entry.get(AGENT_SELF_STAMP) != entry.get("verified_by")
+
+
 def needs_translation(
     source_value: str,
     entry: dict | None,

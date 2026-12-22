@@ -429,7 +429,7 @@ def _add_init(sub: argparse._SubParsersAction) -> None:
     st.add_argument("--text", required=True)
     st.add_argument("--by", choices=["agent", "human"], default="agent")
     st.add_argument("--model", default=None, help="Model or agent id recorded with the edit")
-    st.add_argument("--force", action="store_true", help="Write even if the gate rejects it")
+    st.add_argument("--force", action="store_true", help="Write even if the gate rejects it, or the text is locked, written or approved by a person")
 
     hp = sub.add_parser(
         "help",

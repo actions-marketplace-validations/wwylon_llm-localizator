@@ -3,12 +3,12 @@
   "name": "io.github.wwylon/llm-localizator",
   "description": "Find hardcoded UI strings, validate catalogues, draft translations with cloud or local LLMs.",
   "repository": {"url": "https://github.com/wwylon/llm-localizator", "source": "github"},
-  "version": "0.6.11",
+  "version": "0.6.12",
   "packages": [
     {
       "registryType": "pypi",
       "identifier": "llm_localizator",
-      "version": "0.6.11",
+      "version": "0.6.12",
       "runtimeHint": "uvx",
       "transport": {"type": "stdio"},
       "packageArguments": [{"type": "positional", "value": "mcp"}]

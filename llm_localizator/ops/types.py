@@ -568,6 +568,7 @@ class BulkClearRequest:
     locale: str | None = None
     locales: list[str] | None = None
     namespace: str | None = None
+    namespaces: list[str] | None = None
     stale_to_source: bool = False
     purge_machine_older_than: int | None = None
     invalid: bool = False
@@ -593,6 +594,7 @@ class FindReplaceRequest:
     find: str = ""
     replace: str = ""
     namespace: str | None = None
+    namespaces: list[str] | None = None
     case_sensitive: bool = False
     keys: list[str] | None = None
     dry_run: bool = False

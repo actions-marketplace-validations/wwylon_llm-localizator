@@ -538,8 +538,12 @@
       post("/api/save", payload).then(function (data) {
         if (!data.ok) throw new Error(data.error || uiT("ed_save_failed", "save failed"));
         state.editedSession[rowId(row)] = true;
+        var moved = state.locale !== payload.locale || !state.row || rowId(state.row) !== rowId(row);
+        var typing = !moved && JSON.stringify(currentPayload(row)) !== JSON.stringify(payload);
         if (!row.values) row.values = {};
-        row.values[state.locale] = typeof data.value === "string" ? data.value : (payload.value || row.values[state.locale] || "");
+        row.values[payload.locale] = typeof data.value === "string" ? data.value : (payload.value || row.values[payload.locale] || "");
+        // Repainting now would drop text typed during the save, here or in another row (code health D2).
+        if (moved || typing) return;
         openRow(row);
         refreshList();
       }).catch(showError);

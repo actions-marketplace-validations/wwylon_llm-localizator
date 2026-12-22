@@ -15,6 +15,7 @@ from .ollama import OllamaProvider
 from .openai_compat import DEEPSEEK_URL, OPENAI_URL, OpenAICompatibleProvider, chat_completions_url
 
 from ..catalog.budget import BudgetStore
+from ..catalog.cloud_cost import is_paid_cloud
 from ..catalog.pricing import CLOUD_DEFAULT_MODEL, actual_usd
 
 __all__ = [
@@ -155,7 +156,7 @@ def score_provider_for(project, *, report=None) -> Provider | None:
         entry_cfg = registry[ref].as_provider_config()
         kind = entry_cfg.kind or "ollama"
     else:
-        entry_cfg, kind = project.provider, ref
+        entry_cfg, kind = project.provider_config_for_kind(ref), ref
     return _gated_build(project, entry_cfg, kind, label="scoring", report=report)
 
 
@@ -163,10 +164,14 @@ def _gated_build(project, entry_cfg, kind: str, *, label: str, report=None) -> P
     """Build ``kind``; a cloud kind falls back to the project provider without allow_cloud or budget."""
     locale = label
     allow_cloud = bool(getattr(project, "allow_cloud", False))
+    # Staying "on the project provider" only helps when that one is local (code health B1).
+    no_local = is_paid_cloud(project.provider)
     if kind in _CLOUD_KINDS and getattr(project, "local_only", False):
         raise ProviderError(f"{kind} is blocked by [privacy] local_only = true")
     fallback_cfg = project.provider
     if kind in _CLOUD_KINDS and not allow_cloud:
+        if no_local:
+            raise ProviderError(f"{kind} requires [privacy] allow_cloud = true")
         if report:
             report(
                 f"note: {kind} stays off until [privacy] allow_cloud = true "
@@ -178,6 +183,8 @@ def _gated_build(project, entry_cfg, kind: str, *, label: str, report=None) -> P
     else:
         budget = float(getattr(project, "budget_monthly_usd", 0) or 0)
     if kind in _CLOUD_KINDS and budget <= 0:
+        if no_local:
+            raise ProviderError(_NO_BUDGET.format(kind=kind))
         if report:
             report(
                 f"note: locale {locale} requests provider {kind!r} but "
@@ -188,6 +195,11 @@ def _gated_build(project, entry_cfg, kind: str, *, label: str, report=None) -> P
     elif kind in _CLOUD_KINDS and budget > 0:
         remaining = BudgetStore(project.budget_root()).remaining(budget)
         if remaining <= 0:
+            if no_local:
+                raise ProviderError(
+                    f"{kind}: the monthly cloud budget is used up and [provider] is a cloud too, so there is no "
+                    "local model to stay on. Raise [budget] monthly_usd or wait for the next month."
+                )
             if report:
                 report(
                     f"note: monthly budget exhausted for {locale} — "
@@ -207,8 +219,12 @@ def _gated_build(project, entry_cfg, kind: str, *, label: str, report=None) -> P
     )
 
 
+_NO_BUDGET = "{kind} is a paid cloud and [budget] monthly_usd is 0: set a budget to use it, or a local [provider]"
+
+
 def project_provider(project) -> Provider:
-    """Project default provider. Cloud kinds need ``[privacy] allow_cloud``."""
+    """Project default provider. Cloud kinds need ``[privacy] allow_cloud`` and a budget (without one, spend is
+    neither checked nor recorded)."""
     kind = (project.provider.kind or "ollama").strip().lower()
     if kind in _CLOUD_KINDS and getattr(project, "local_only", False):
         raise ProviderError(f"{kind} is blocked by [privacy] local_only = true")
@@ -216,6 +232,8 @@ def project_provider(project) -> Provider:
         raise ProviderError(
             f"{kind} requires [privacy] allow_cloud = true"
         )
+    if is_paid_cloud(project.provider) and float(getattr(project, "budget_monthly_usd", 0) or 0) <= 0:
+        raise ProviderError(_NO_BUDGET.format(kind=kind))
     return build_provider(
         project.provider,
         kind=kind,

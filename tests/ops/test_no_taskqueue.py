@@ -52,14 +52,14 @@ def test_sync_runs_but_refuses_to_queue_translate(no_tq, cfg) -> None:
     assert "tq" in text
 
 
-def test_documents_submit_refuses(no_tq, cfg, project_root) -> None:
+def test_documents_run_here_without_tq(no_tq, cfg, project_root) -> None:
     doc = project_root / "docs" / "en" / "intro.md"
     doc.parent.mkdir(parents=True, exist_ok=True)
     doc.write_text("# Hello\n\nWorld.\n", encoding="utf-8")
-    text = _refused(dispatch_op(cfg, "documents", {
+    out = dispatch_op(cfg, "documents", {
         "locales": ["pl"], "doc_dir": str(doc.parent.parent), "submit": True, "confirm": True,
-    }, actor_role="Admin"))
-    assert "tq" in text or "tqdaemon" in text
+    }, actor_role="Admin")
+    assert out.get("ok") is True, out  # like translate, improve and review (code health O12)
 
 
 def test_web_model_eval_refuses(no_tq, monkeypatch) -> None:

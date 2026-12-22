@@ -419,7 +419,8 @@ def test_locale_scope_limits_run(tmp_path) -> None:
     result = op_workflow_run(cfg, WorkflowRequest(
         name="default", route_only=True, locales=["pl"], namespace="app",
     ))
-    assert result.data["routed"] == 0
+    # Refused: an empty scope used to run on every language (code health O2).
+    assert not result.ok and result.exit_code == 64 and "de" in result.summary
 
 
 def test_workflow_help_registered() -> None:

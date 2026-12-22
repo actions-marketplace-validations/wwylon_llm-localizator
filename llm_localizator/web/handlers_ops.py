@@ -157,21 +157,32 @@ class OpsRoutesMixin:
                 and actor.role == ROLE_TRANSLATOR and not actor.is_admin):
             # A task grants write access (contribute_in_tasks_only), so a Translator cannot make their own.
             return self._send({"ok": False, "error": "a Translator may only list tasks"}, 403)
-        from .auth import resolve_locales
+        from .auth import locale_allowed, resolve_locales
 
         raw_locales = body.get("locales")
         if isinstance(raw_locales, str):
             raw_locales = [p.strip() for p in raw_locales.split(",") if p.strip()]
         elif raw_locales is None and body.get("locale"):
             raw_locales = [body["locale"]]
-        resolved, loc_err = resolve_locales(
-            actor,
-            list(raw_locales) if raw_locales else None,
-            default_op_targets(cmd, st.cfg),
-        )
+        defaults = default_op_targets(cmd, st.cfg)
+        limited = any(not locale_allowed(actor, loc) for loc in st.cfg.targets)
+        if limited and not defaults:
+            defaults = list(st.cfg.targets)
+        resolved, loc_err = resolve_locales(actor, list(raw_locales) if raw_locales else None, defaults)
         if loc_err:
             return self._send({"ok": False, "error": loc_err}, 403)
+        if limited and not resolved:
+            # An empty list means "every language" to the op (code health B9).
+            return self._send({"ok": False, "error": "none of this user's languages is available for this operation"}, 403)
         body["locales"] = resolved or None
+        prefix = str(body.pop("nsPrefix", None) or "").strip()
+        if prefix and not body.get("namespace"):
+            # The editor's section filter ("admin" covers admin and admin/...). Clear, purge and replace ignored it
+            # and covered the whole project (code health D5).
+            inside = [ns for ns in st.namespaces() if ns == prefix or ns.startswith(prefix + "/")]
+            if not inside:
+                return self._send({"ok": False, "error": f"no section starts with {prefix}"}, 400)
+            body["namespaces"] = inside
         if cmd in ("scan-decide", "scan_decide"):
             who = getattr(actor.user, "username", None) or actor.kind
             body["by"] = who

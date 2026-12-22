@@ -6,7 +6,7 @@ from collections import Counter
 
 from ..catalog import StateStore, build_catalog
 from ..catalog.mutation_lock import project_mutation_lock
-from ..catalog.state import now_iso
+from ..catalog.state import is_protected, now_iso
 from ..core.hash import src_hash
 from ..core.quality import score_translation
 from ..pipeline.recording import provenance_stores, record_candidate
@@ -117,7 +117,7 @@ def op_adopt(cfg: ProjectConfig, req: AdoptRequest) -> OpResult:
     # A changed value under a human-verified entry is a conflict, not an adoption (ADR-48).
     store = StateStore(cfg.state_dir) if cfg.state_dir else None
     held = [g for g in gaps if g.reason == "external_edit" and store
-            and (store.entry(g.locale, g.namespace, g.key) or {}).get("status") == "human"]
+            and is_protected(store.entry(g.locale, g.namespace, g.key))]
     gaps = [g for g in gaps if g not in held]
     held_rows = [{"locale": g.locale, "namespace": g.namespace, "key": g.key} for g in held]
 

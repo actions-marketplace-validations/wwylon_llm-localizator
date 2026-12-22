@@ -143,13 +143,16 @@
     document.body.appendChild(overlay);
   }
 
-  document.addEventListener("keydown", function (event) {
+  // Replaced, not added, when the script runs again: two listeners open and close at once (code health D6).
+  if (window.__llmPaletteKeys) document.removeEventListener("keydown", window.__llmPaletteKeys);
+  window.__llmPaletteKeys = function (event) {
     if ((event.ctrlKey || event.metaKey) && !event.altKey && (event.key === "k" || event.key === "K")) {
       event.preventDefault();
       if (overlay && !overlay.hidden) close();
       else open();
     }
-  });
+  };
+  document.addEventListener("keydown", window.__llmPaletteKeys);
 
   function wireButton() {
     var btn = document.getElementById("palette-open");

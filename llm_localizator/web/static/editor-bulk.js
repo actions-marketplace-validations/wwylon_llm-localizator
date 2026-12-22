@@ -38,7 +38,7 @@
     function base() {
       return {
         locale: state.locale, find: find.value, replace: repl.value, case_sensitive: caseBox.checked,
-        namespace: state.namespace === "__all__" ? "" : state.namespace,
+        namespace: state.namespace === "__all__" ? "" : state.namespace, nsPrefix: state.nsPrefix,
       };
     }
     preview.addEventListener("click", function () {
@@ -81,10 +81,37 @@
     bar.parentNode.insertBefore(panel, bar.nextSibling);
   }
 
+  // One request per selected text. Shows how many failed and why; resolves to the failed ones, so they stay
+  // selected (code health D4).
+  function postEach(ids, path, bodyFor) {
+    var failed = {};
+    var first = "";
+    function fail(id, why) {
+      failed[id] = true;
+      first = first || String(why || "failed");
+    }
+    return Promise.all(ids.map(function (id) {
+      return post(path, bodyFor(id.split("\t"))).then(function (data) {
+        if (!data || data.ok === false || data.error) fail(id, data && data.error);
+      }).catch(function (err) { fail(id, (err && err.message) || err); });
+    })).then(function () {
+      var n = Object.keys(failed).length;
+      // On the bar, not in the list: the refresh that follows redraws the list and would wipe it.
+      state.bulkError = n ? n + "/" + ids.length + ": " + first : "";
+      return failed;
+    });
+  }
+
   function bulkBar() {
     var keys = selectedKeys();
     if (!keys.length) return null;
     var bar = el("div", "bulk bulk-bar");
+    if (state.bulkError) {
+      var problem = el("span", "search-error", state.bulkError);
+      problem.setAttribute("role", "alert");
+      bar.appendChild(problem);
+      state.bulkError = "";
+    }
     bar.appendChild(el("span", "", (keys.length === 1
       ? uiT("ed_selected_one", "{n} string selected")
       : uiT("ed_selected_other", "{n} strings selected")).replace("{n}", String(keys.length))));
@@ -120,11 +147,11 @@
     approve.id = "bulk-approve";
     approve.setAttribute("aria-keyshortcuts", "A");
     approve.addEventListener("click", function () {
-      Promise.all(keys.map(function (id) {
-        var parts = id.split("\t");
-        return post("/api/verify", { locale: state.locale, namespace: parts[0], key: parts[1], verify: true });
-      })).then(function () {
-        state.selected = {};
+      var locale = state.locale;
+      postEach(keys, "/api/verify", function (parts) {
+        return { locale: locale, namespace: parts[0], key: parts[1], verify: true };
+      }).then(function (failed) {
+        if (state.locale === locale) state.selected = failed;
         refreshList();
       });
     });
@@ -162,7 +189,7 @@
       btn.addEventListener("click", function () {
         var base = Object.assign({
           project: state.project, locale: state.locale,
-          namespace: state.namespace === "__all__" ? "" : state.namespace,
+          namespace: state.namespace === "__all__" ? "" : state.namespace, nsPrefix: state.nsPrefix,
         }, extra);
         post("/api/ops/bulk-clear", base).then(function (preview) {
           var n = preview && preview.data ? preview.data.count : 0;
@@ -193,7 +220,7 @@
     reverify.addEventListener("click", function () {
       post("/api/ops/rescore", {
         project: state.project, locales: [state.locale], confirm: true,
-        namespace: state.namespace === "__all__" ? "" : state.namespace,
+        namespace: state.namespace === "__all__" ? "" : state.namespace, nsPrefix: state.nsPrefix,
       }).then(function (data) {
         bar.appendChild(el("span", "", data.summary || data.error || "queued"));
       }).catch(showError);
@@ -248,15 +275,10 @@
     bar.appendChild(improve);
     bar.appendChild(translate);
     function setLocked(locked) {
-      Promise.all(keys.map(function (id) {
-        var parts = id.split("\t");
-        return post("/api/lock", {
-          locale: state.locale,
-          namespace: parts[0],
-          key: parts[1],
-          locked: locked,
-        });
-      })).then(function () { refreshList(); });
+      var locale = state.locale;
+      postEach(keys, "/api/lock", function (parts) {
+        return { locale: locale, namespace: parts[0], key: parts[1], locked: locked };
+      }).then(function () { refreshList(); });
     }
     var lock = el("button", "btn", uiT("ed_lock", "Lock"));
     lock.type = "button";
@@ -280,7 +302,9 @@
   // Review shortcuts, only when focus is not in a field: A approves the selection, R rejects agent
   // edits, T translates, E edits the row under the cursor,
   // J/K move between rows (and select the row), Esc clears the selection.
-  document.addEventListener("keydown", function (event) {
+  // The script runs again on each visit to the page: replace the old listener, or "T" starts two jobs (D6).
+  if (window.__llmBulkKeys) document.removeEventListener("keydown", window.__llmBulkKeys);
+  window.__llmBulkKeys = function (event) {
     var t = event.target;
     var tag = t && t.tagName;
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (t && t.isContentEditable)) return;
@@ -321,7 +345,8 @@
     var box = row.querySelector('input[type="checkbox"]');
     if (box && !box.checked) box.click();
     event.preventDefault();
-  });
+  };
+  document.addEventListener("keydown", window.__llmBulkKeys);
 
   function b64ToBlob(b64, type) {
     var binary = atob(b64 || "");

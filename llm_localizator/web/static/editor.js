@@ -604,20 +604,25 @@
   }
 
   function saveCell(row, area) {
+    // One save at a time per cell; what is typed meanwhile is saved after it (code health D2).
+    if (area._saving) { area._saveAgain = true; return; }
+    area._saving = true;
+    area._saveAgain = false;
+    var locale = area.lang || state.locale;
     var payload = {
-      locale: state.locale,
+      locale: locale,
       namespace: row.namespace,
       key: row.key,
       value: area.value,
-      expectedValue: (row.values && row.values[state.locale]) || "",
+      expectedValue: (row.values && row.values[locale]) || "",
     };
     post("/api/save", payload).then(function (data) {
       if (!data.ok) throw new Error(data.error || uiT("ed_save_failed", "save failed"));
       state.editedSession[rowId(row)] = true;
       if (!row.values) row.values = {};
-      row.values[state.locale] = area.value;
+      row.values[locale] = payload.value;
       if (!row.statuses) row.statuses = {};
-      row.statuses[state.locale] = "human";
+      row.statuses[locale] = "human";
       updateStats();
       var tr = area.closest("tr");
       if (tr) {
@@ -629,7 +634,12 @@
         }
       }
       scheduleValidate(row);
-    }).catch(showError);
+      area._saving = false;
+      if (area._saveAgain && area.value !== payload.value) saveCell(row, area);
+    }).catch(function (err) {
+      area._saving = false;
+      showError(err);
+    });
   }
 
   function closeExpand() {

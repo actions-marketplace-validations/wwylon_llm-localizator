@@ -8,6 +8,8 @@ writes are stamped as human edits with ``trigger=find-replace`` (ADR-19, ADR-48)
 
 from __future__ import annotations
 
+import re
+
 from ..catalog import catalog_for
 from ..catalog.mutation_lock import project_mutation_lock
 from ..catalog.state import is_locked, is_verified
@@ -15,7 +17,7 @@ from ..core.standards import get_standard
 from ..core.validate import check_max_chars, validate_translation
 from ..pipeline.recording import provenance_stores, record_candidate
 from ..projects import ContextNotes, ProjectConfig
-from .types import FindReplaceRequest, OpResult
+from .types import FindReplaceRequest, OpResult, resolve_namespaces
 
 __all__ = ["op_find_replace"]
 
@@ -29,16 +31,14 @@ def _fail(summary: str) -> OpResult:
 def _replace(text: str, find: str, repl: str, case_sensitive: bool) -> str:
     if case_sensitive:
         return text.replace(find, repl)
-    low, out, i = text.lower(), [], 0
-    needle = find.lower()
-    while True:
-        j = low.find(needle, i)
-        if j < 0:
-            out.append(text[i:])
-            return "".join(out)
-        out.append(text[i:j])
-        out.append(repl)
-        i = j + len(find)
+    # Not positions in text.lower(): "\u0130" lowers to two characters and shifted every later cut (code health O7).
+    def fold(s: str) -> str:
+        return s.lower().replace("i\u0307", "i")
+
+    wanted = fold(find)
+    # re.IGNORECASE also equates "i" with the Turkish dotless "\u0131", a different letter: the fold check keeps it.
+    return re.sub(
+        re.escape(find), lambda m: repl if fold(m.group()) == wanted else m.group(), text, flags=re.IGNORECASE)
 
 
 def op_find_replace(cfg: ProjectConfig, req: FindReplaceRequest) -> OpResult:
@@ -55,8 +55,9 @@ def op_find_replace(cfg: ProjectConfig, req: FindReplaceRequest) -> OpResult:
     glossary_cache = cfg.glossary_cache()
     standard = get_standard(getattr(cfg, "catalog_standard", None))
     rows: list[dict] = []
+    scope = resolve_namespaces(req.namespace, req.namespaces)
     for ns in cfg.namespaces_for(catalog):
-        if req.namespace and ns != req.namespace:
+        if scope and ns not in scope:
             continue
         source_map = catalog.load(cfg.source_locale, ns)
         target = catalog.load(locale, ns)

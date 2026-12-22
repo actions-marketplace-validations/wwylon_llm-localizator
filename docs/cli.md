@@ -245,7 +245,7 @@ All checks in [validation-rules.md](validation-rules.md). No LLM.
 | `--check-layout` | Enable V28 screenshot layout QA when context `screen`/`image` resolves |
 | `--diff-scope [FILE...]` | Only namespaces touching these files; with no arguments reads paths from stdin |
 | `--changed-only` | Same as `--diff-scope` filled from the current git change list (working tree + staged) |
-| `--since REF` | With `--changed-only`, also include files changed since this git ref |
+| `--since REF` | With `--changed-only`, also include files changed since this git ref; a ref git does not know is an error |
 | `--unused` | Also report V41, source keys no scanned code references. Needs `[scan]`; runs the scanner, so off by default |
 | `--quiet` | Summary line only |
 | `--write-flags` | Append selected findings to the project flags file |
@@ -293,7 +293,7 @@ Read source code for `t()` call sites and hardcoded user-visible strings.
 | `--strict` | Exit 1 if any hardcoded string is found in a surface that is to be fixed. Never calls a model. |
 | `--surface a,b` | Only these `[scan.surfaces]` names (`other` is the part no surface matches) |
 | `--changed-only` | Scan only files changed in git (working tree + staged) |
-| `--since REF` | With `--changed-only`, also include files changed since this git ref |
+| `--since REF` | With `--changed-only`, also include files changed since this git ref; a ref git does not know is an error |
 | `--paths FILE…` | Scan only these source files (relative to the project root) |
 
 The text report prints counts by confidence (and by surface), lists the first 100 findings, and
@@ -573,7 +573,7 @@ This is the **static** half of hardcoded detection. Pair it with the visual
 | `--refresh` | Rescan even when no source file changed. Without it an unchanged tree returns the report stored in `<state>/scan_cache.json` |
 | `--status` | Print scan-cache / en-XX readiness JSON (`next[]` hints); no rescan |
 | `--changed-only` | Scan only files changed in git (working tree + staged) |
-| `--since REF` | With `--changed-only`, also include files changed since this git ref |
+| `--since REF` | With `--changed-only`, also include files changed since this git ref; a ref git does not know is an error |
 | `--paths FILE…` | Scan only these source files (relative to the project root) |
 
 Literal languages (Go, Python, TypeScript, ...) are included. A member named like its own
@@ -923,6 +923,7 @@ are in [ci-templates/](ci-templates/).
 
 CI / pre-commit gate. Reads state only (no LLM) and exits 1 when a non-frozen locale
 is below `--min-coverage` (default 1.0) or has stale translations (`--allow-stale` ignores those).
+A name in `--locales` the project does not have exits 64.
 
 ```bash
 llm-localizator check --min-coverage 0.95 --locales pl,de
@@ -1553,7 +1554,9 @@ counted and left alone, not half-fixed. Each write records a history event
 
 Write one translation through the same gate as a model run (normalizer plus the
 hard checks), with ADR-19 provenance (ADR-122). Exit 1 when the gate rejects the
-text; `--force` writes it anyway, and `validate` keeps reporting it.
+text; `--force` writes it anyway, and `validate` keeps reporting it. A text that is locked, or that a person wrote or
+approved, is not replaced by an agent (exit 1, `reason: protected`) unless you pass `--force`; with `--by human` only
+locked texts are refused.
 
 ```bash
 llm-localizator set myproject --locale pl --key table.action.discard --text "Odrzuć {card}"

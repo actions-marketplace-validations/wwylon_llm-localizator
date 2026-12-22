@@ -15,7 +15,7 @@ from __future__ import annotations
 import re
 import tomllib
 import warnings
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 from pathlib import Path
 
@@ -528,12 +528,13 @@ class ProjectConfig:
             return default
         if ref in registry:
             return registry[ref]
-        # Legacy: value is a provider kind, not an id.
+        # Legacy: value is a provider kind, not an id. The address belongs to its own kind: another kind's key and
+        # texts must not go to that server (code health B4).
         return NamedProvider(
             id=ref,
             name=ref,
             kind=ref,
-            url=default.url,
+            url=default.url if ref == default.kind else ProviderConfig().url,
             keep_alive=default.keep_alive,
             options=dict(default.options or {}),
             timeout_batch_s=default.timeout_batch_s,
@@ -541,6 +542,13 @@ class ProjectConfig:
             timeout_shorten_s=default.timeout_shorten_s,
             model_path=default.model_path,
         )
+
+    def provider_config_for_kind(self, kind: str) -> ProviderConfig:
+        """The project provider's settings for a bare ``kind``; its address only when the kind is the same."""
+        same = kind == (self.provider.kind or "ollama")
+        if same:
+            return self.provider
+        return replace(self.provider, kind=kind, url=ProviderConfig().url, api_key_env="")
 
     def provider_config_for(self, locale: str) -> ProviderConfig:
         """ProviderConfig used by ``build_provider`` for one locale."""
