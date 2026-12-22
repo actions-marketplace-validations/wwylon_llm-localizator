@@ -534,7 +534,18 @@ def _check_key(ck: _KeyChecks, standard, ns: str, key: str, src, locale: str, ta
             diff_cache.get(locale).pop(sk, None)
 
 
-def run_validation(
+def run_validation(cfg: ProjectConfig, catalog: Catalog, **options) -> ValidationReport:
+    """Run every catalogue check and return a report (see :func:`_run_validation` for the options).
+
+    One read pass: state and TM files are checked for changes once, not per key (code health phase 3).
+    """
+    from ..catalog.io import read_snapshot
+
+    with read_snapshot():
+        return _run_validation(cfg, catalog, **options)
+
+
+def _run_validation(
     cfg: ProjectConfig,
     catalog: Catalog,
     *,

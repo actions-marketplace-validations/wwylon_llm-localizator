@@ -6,6 +6,39 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.6.11] - 2026-12-22
+
+### Fixed
+
+- A cloud run's own budget reservation no longer counts against its own checks: a run whose ceiling is
+  more than half the monthly cap is no longer stopped partway, and one that reserves all that is left is no
+  longer switched to the local model. Its spend now uses up its reservation instead of counting twice for
+  other runs, and a reservation left by a killed run expires after 24 hours.
+- Tidying the translation memory, history, flags, review queue and action log now reads and rewrites the file
+  under one lock, so a row another process adds at that moment is no longer lost.
+- Texts that contain the rare line-break characters U+2028, U+2029 or U+0085 are read whole from `.po` files, the review
+  queue and the source history, instead of being cut or skipped.
+- A glossary answer is no longer recorded for a key a person verified after the run picked it.
+- A paid call that was sent and then timed out or was cut off, including attempts that were retried, is
+  logged as a call of unknown cost (shown in the budget report and dashboard data) instead of not at all.
+  Errors that never reach the provider (401, 429, cannot connect) are not logged.
+- `go-i18n` and YAML catalogues no longer overwrite a file they cannot parse; saving raises an error naming
+  the file, like the other formats.
+- Two processes saving the same state or score file at once no longer lose one side's changes.
+- Source-text skip rules (`[exclude] source_regex`) now hide the same keys in the editor, translator view,
+  live editing, metrics, branches and review as they do in `status` and `translate`.
+
+### Changed
+
+- Faster on large catalogues (measured with `experiments/perf/baseline.py`, 10k keys x 10 languages, same
+  machine): `status` 6.8 s to 0.34 s and `validate` 31.9 s to 12.8 s, because state and translation-memory files
+  are checked once per pass instead of once per key; 200 translation-memory near lookups 35.3 s to 3.2 s, by
+  reusing cached word sets.
+- The CLI, web and MCP build a translate request through one shared builder, so an option added to one
+  reaches all three. The web (`POST /api/ops/translate`) can now pass `engine` for one run, like `translate --engine`.
+- `status --missing` reports a translation that is in the file but has no record as `unrecorded` (run
+  `adopt`) instead of `missing` (run `translate`), matching the counts in `status`.
+
 ## [0.6.10] - 2026-12-21
 
 ### Added

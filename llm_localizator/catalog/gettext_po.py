@@ -126,7 +126,8 @@ def parse_po(text: str) -> list[PoEntry]:
             entries.append(current)
         current, field_name, started = PoEntry(), None, False
 
-    for raw_line in text.splitlines():
+    # Not splitlines(): U+2028, U+2029 and U+0085 may stand raw inside a msgstr (code health A2).
+    for raw_line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
         line = raw_line.strip()
 
         if not line:

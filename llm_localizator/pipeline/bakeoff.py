@@ -204,7 +204,7 @@ def sample_catalogue(cfg: ProjectConfig, catalog, limit: int, seed: int = 0) -> 
         source = catalog.load(cfg.source_locale, namespace)
         for key in sorted(source):
             text = source[key]
-            if not isinstance(text, str) or not text.strip() or cfg.is_skipped(namespace, key):
+            if not isinstance(text, str) or not text.strip() or cfg.is_skipped(namespace, key, text):
                 continue
             message_key = f"{namespace}.{key}" if namespace else key
             rows.append(KeyRow(

@@ -5,7 +5,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from .jsonl import append_jsonl, iter_jsonl_objects, load_jsonl_objects, rewrite_jsonl_lines
+from .io import update_text_locked
+from .jsonl import append_jsonl, jsonl_lines, load_jsonl_objects
 from .state import state_key
 
 
@@ -59,17 +60,34 @@ class FlagStore:
         wanted = set(idents)
         if not wanted or self.path is None or not self.path.exists():
             return 0
+        if not any(
+            (row.get("locale"), row.get("namespace"), row.get("key")) in wanted
+            for row in load_jsonl_objects(self.path)[0]
+        ):
+            return 0  # nothing to drop: leave the file untouched
         removed = 0
-        kept: list[str] = []
-        for row, raw in iter_jsonl_objects(self.path):
-            row_ident = (row.get("locale"), row.get("namespace"), row.get("key"))
-            if row_ident in wanted:
-                removed += 1
-                continue
-            kept.append(json.dumps(row, ensure_ascii=False))
+
+        def _drop_wanted(text: str) -> str:
+            # Runs under the append lock: a flag opened meanwhile is kept (code health P0).
+            nonlocal removed
+            removed = 0
+            kept: list[str] = []
+            for stripped in jsonl_lines(text):
+                try:
+                    row = json.loads(stripped)
+                except json.JSONDecodeError:
+                    continue  # malformed rows were always dropped on rewrite
+                if not isinstance(row, dict):
+                    continue
+                if (row.get("locale"), row.get("namespace"), row.get("key")) in wanted:
+                    removed += 1
+                    continue
+                kept.append(stripped)
+            return "\n".join(kept) + ("\n" if kept else "")
+
+        update_text_locked(self.path, _drop_wanted)
         if not removed:
             return 0
-        rewrite_jsonl_lines(self.path, kept)
         if self._existing is not None:
             self._existing -= wanted
         return removed

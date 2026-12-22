@@ -14,12 +14,7 @@
     return (window.uiT || function (k, f) { return f != null ? f : k; })(key, fallback);
   }
 
-  function el(tag, className, text) {
-    var node = document.createElement(tag);
-    if (className) node.className = className;
-    if (text != null) node.textContent = text;
-    return node;
-  }
+  function el(tag, className, text) { return window.uiEl(tag, className, text); }
 
   function headers() {
     if (window.LLMApi && LLMApi.authHeaders) return LLMApi.authHeaders();
@@ -123,158 +118,6 @@
     if (node) node.textContent = text;
   }
 
-  function guideAction(step, project) {
-    if (step.id === "languages" || step.id === "model") {
-      var setup = el("a", "btn btn-primary", step.id === "languages"
-        ? uiT("dash_choose_languages", "Choose languages")
-        : uiT("dash_pick_model", "Pick a model"));
-      setup.href = "/setup";
-      return setup;
-    }
-    if (step.id === "translate") {
-      var run = el("button", "btn btn-primary", uiT("dash_run_translation", "Run translation"));
-      run.type = "button";
-      run.addEventListener("click", function () {
-        run.disabled = true;
-        run.textContent = uiT("dash_starting", "Starting…");
-        post("/api/ops/run-translate", { project: project })
-          .then(function (data) {
-            if (!data.ok) {
-              run.textContent = data.error || data.summary || uiT("dash_could_not_start", "Could not start");
-              return;
-            }
-            var queued = data.submitted || data.queued
-              || (data.summary && /queue|submitted|enqueued/i.test(String(data.summary)));
-            run.textContent = queued
-              ? uiT("dash_queued_ops", "Queued — watch Ops / tqdaemon")
-              : (data.summary || uiT("dash_started", "Started"));
-            load(project);
-          })
-          .catch(function () { run.textContent = uiT("dash_request_failed", "Request failed"); })
-          .finally(function () { run.disabled = false; });
-      });
-      return run;
-    }
-    if (step.id === "approach" && step.status !== "done") {
-      // W6: record the choice here (approach op, Admin) instead of printing the CLI line.
-      var vars = step.detail_vars || {};
-      var ids = String(vars.approaches || "local,cloud,agent,human,hybrid").split(",").filter(Boolean);
-      var box = el("div", "dash-approach");
-      var pick = el("select", "dash-approach-select");
-      pick.setAttribute("aria-label", uiT("dash_approach_label", "Approach"));
-      ids.forEach(function (id) {
-        var title = uiT("guide_approach_" + id + "_title", vars["approach_" + id + "_title"] || id);
-        var opt = el("option", "", title + (id === vars.rec ? " (" + uiT("dash_recommended", "recommended") + ")" : ""));
-        opt.value = id;
-        if (id === vars.rec) opt.selected = true;
-        pick.appendChild(opt);
-      });
-      var use = el("button", "btn btn-primary dash-approach-use", uiT("dash_use_approach", "Use this approach"));
-      use.type = "button";
-      var note = el("span", "field-hint dash-approach-note", "");
-      use.addEventListener("click", function () {
-        use.disabled = true;
-        post("/api/ops/approach", { project: project, set_to: pick.value })
-          .then(function (data) {
-            if (!data || data.ok === false) {
-              note.textContent = (data && (data.error || data.summary)) || uiT("dash_could_not_start", "Could not start");
-              use.disabled = false;
-              return;
-            }
-            load(project);
-          })
-          .catch(function () {
-            note.textContent = uiT("dash_request_failed", "Request failed");
-            use.disabled = false;
-          });
-      });
-      box.appendChild(pick);
-      box.appendChild(use);
-      box.appendChild(note);
-      return box;
-    }
-    if (step.id === "review") {
-      var open = el("a", "btn btn-primary", uiT("dash_open_the_editor", "Open the editor"));
-      open.href = "/app/editor";
-      return open;
-    }
-    return null;
-  }
-
-  function formatGuideDetail(step) {
-    var text = step.detail_key
-      ? uiT(step.detail_key, step.detail || step.detail_key)
-      : (step.detail || "");
-    var vars = Object.assign({}, step.detail_vars || {});
-    if (vars.approaches) {
-      // The server sends English option text; rebuild each line from catalogue keys.
-      var line = uiT("guide_approach_option", "- {id}: {title} - {words}; {cost}.");
-      vars.options = vars.approaches.split(",").map(function (id) {
-        var part = function (field) {
-          return uiT("guide_approach_" + id + "_" + field, vars["approach_" + id + "_" + field] || "");
-        };
-        return line.split("{id}").join(id).split("{title}").join(part("title"))
-          .split("{words}").join(part("words")).split("{cost}").join(part("cost"));
-      }).join("\n");
-    }
-    if (vars.reason_key) vars.reason = uiT(vars.reason_key, vars.reason || "");
-    Object.keys(vars).forEach(function (k) {
-      text = text.split("{" + k + "}").join(String(vars[k]));
-    });
-    return text;
-  }
-
-  function guideCard(project, data) {
-    var frag = document.createDocumentFragment();
-    if (!data || !data.steps || data.next == null) return frag;
-    var card = el("div", "dash-section guide-card");
-    var head = el("div", "dash-section-row guide-head");
-    head.appendChild(el("div", "dash-section-label", uiT("dash_getting_started", "Getting started")));
-    head.appendChild(el("span", "guide-progress",
-      uiT("dash_guide_progress", "{done} of {total} steps")
-        .replace("{done}", String(data.done))
-        .replace("{total}", String(data.total))));
-    card.appendChild(head);
-    var list = el("ol", "guide-steps");
-    data.steps.forEach(function (step) {
-      if (!step.required) return;
-      var isNext = step.id === data.next;
-      var item = el("li", "guide-step" + (step.status === "done" ? " is-done" : "") + (isNext ? " is-next" : ""));
-      item.appendChild(el("span", "guide-mark", step.status === "done" ? "✓" : "○"));
-      var text = el("div", "guide-text");
-      text.appendChild(el("div", "guide-title",
-        uiT("guide_" + step.id, step.title || step.id)));
-      if (isNext) {
-        text.appendChild(el("div", "guide-detail", formatGuideDetail(step)));
-        var action = guideAction(step, project);
-        if (action) text.appendChild(action);
-        if (step.cli) {
-          var hint = el("div", "guide-cli-row");
-          hint.appendChild(el("span", "guide-cli-label", uiT("dash_or_terminal", "or in a terminal: ")));
-          hint.appendChild(el("code", "guide-cli", step.cli));
-          text.appendChild(hint);
-        }
-      }
-      item.appendChild(text);
-      list.appendChild(item);
-    });
-    card.appendChild(list);
-    frag.appendChild(card);
-    return frag;
-  }
-
-  function loadGuide(project) {
-    var host = document.getElementById("dash-guide");
-    if (!host) return;
-    post("/api/ops/guide", {
-      project: project,
-      skip_provider: true,
-      skip_validate: true,
-    })
-      .then(function (result) { host.replaceChildren(guideCard(project, result && result.data)); })
-      .catch(function () { host.replaceChildren(); });
-  }
-
   function sectionMessage(label, message) {
     var wrap = el("div", "dash-section");
     wrap.appendChild(el("div", "dash-section-label", label));
@@ -305,7 +148,6 @@
     if (quality) quality.replaceChildren(sectionMessage(
       uiT("dash_quality_dist", "Quality distribution"),
       uiT("dash_loading_quality", "Loading quality…")));
-    loadGuide(project);
 
     function afterCore(lite, stats) {
       if (gen !== loadGen) return;
@@ -314,7 +156,6 @@
       applyLite(project, currentLite);
       applyStats(project, currentLite, stats || {});
       loadExtras(project);
-      loadWorkflowSummary(project);
       if (!document.getElementById("dash-activity")) return null;
       return apiGet("/api/progress", { project: project || "" }).then(function (progress) {
         if (gen !== loadGen || !progress) return;
@@ -398,120 +239,6 @@
       }
     }
     return node;
-  }
-
-  var wfSummary = null;
-
-  function workflowLine(locale) {
-    var info = wfSummary && wfSummary.locales && wfSummary.locales[locale];
-    var node = el("div", "locale-workflow");
-    node.setAttribute("data-locale", locale);
-    fillWorkflowLine(node, info);
-    return node;
-  }
-
-  function fillWorkflowLine(node, info) {
-    node.replaceChildren();
-    if (!info) return;
-    node.appendChild(document.createTextNode(uiT("ed_workflow", "Workflow:") + " "));
-    var link = el("a", "", info.workflow || uiT("ed_wf_none", "none"));
-    link.href = "/app/workflow";
-    node.appendChild(link);
-    if (!info.workflow) return;
-    var state = info.run && info.run.status && info.run.status !== "done"
-      ? info.run.status
-      : (info.lastRun
-        ? uiT("dash_last_run", "last run {when}").replace(
-          "{when}",
-          relativeTime(info.lastRun.at || info.lastRun.finished || info.lastRun.ts),
-        )
-        : uiT("dash_never_run", "never run"));
-    node.appendChild(document.createTextNode(" · " + state));
-  }
-
-  function loadWorkflowSummary(project) {
-    var get = (window.LLMApi && LLMApi.apiGet)
-      ? LLMApi.apiGet("/api/workflow/summary", { project: project || "" })
-      : Promise.reject(new Error("LLMApi missing"));
-    get.then(function (data) {
-        if (!data || data.ok === false) return;
-        wfSummary = data;
-        document.querySelectorAll(".locale-workflow").forEach(function (node) {
-          fillWorkflowLine(node, (data.locales || {})[node.getAttribute("data-locale")]);
-        });
-      })
-      .catch(function () {});
-  }
-
-  function bar(row) {
-    var wrap = el("div", "locale-row");
-    var top = el("div", "locale-row-top");
-    var left = el("div", "locale-row-id");
-    left.appendChild(el("span", "locale-code", row.locale));
-    var nameWrap = el("span", "locale-name");
-    nameWrap.appendChild(document.createTextNode(localeName(row.locale)));
-    if (row.frozen) {
-      nameWrap.appendChild(el("span", "frozen-badge", uiT("dash_frozen", "frozen")));
-    }
-    left.appendChild(nameWrap);
-    top.appendChild(left);
-
-    var right = el("div", "locale-row-meta");
-    var total = row.total != null ? row.total : (
-      (row.translated || 0) + (row.stale || 0) + (row.missing || 0)
-    );
-    right.appendChild(el(
-      "span",
-      "locale-frac",
-      (row.translated || 0).toLocaleString() + " / " + total.toLocaleString(),
-    ));
-    var coverage = Number(row.coverage) || 0;
-    right.appendChild(el("span", "locale-pct", Math.round(coverage) + "%"));
-    var edit = el("a", "locale-edit", uiT("pc_edit", "Edit →"));
-    edit.href = "/app/editor?locale=" + encodeURIComponent(row.locale);
-    right.appendChild(edit);
-    if (!row.frozen) {
-      var translate = document.createElement("button");
-      translate.className = "btn btn-tiny";
-      translate.type = "button";
-      translate.title = uiT("dash_translate_locale", "Translate {locale}").replace("{locale}", row.locale);
-      translate.textContent = "▶";
-      translate.addEventListener("click", function () {
-        translate.disabled = true;
-        post("/api/ops/translate", {
-          project: select.value,
-          locales: [row.locale],
-        }).then(function (data) {
-          translate.textContent = data.ok ? "✓" : "✗";
-        }).catch(function () { translate.textContent = "✗"; });
-      });
-      right.appendChild(translate);
-    }
-    top.appendChild(right);
-    wrap.appendChild(top);
-
-    var track = el("div", "bar-track");
-    var fill = el("div", "bar-fill");
-    if (row.frozen) fill.classList.add("is-frozen");
-    else if (coverage >= 80) fill.classList.add("is-high");
-    else if (coverage < 50) fill.classList.add("is-low");
-    fill.style.width = Math.max(0, Math.min(100, coverage)) + "%";
-    track.appendChild(fill);
-    wrap.appendChild(track);
-
-    wrap.appendChild(workflowLine(row.locale));
-
-    if (!row.frozen || row.stale || row.missing) {
-      var dots = el("div", "status-dots");
-      dots.appendChild(el("span", "dot is-done",
-        uiT("dash_dot_done", "● {n} done").replace("{n}", (row.translated || 0).toLocaleString())));
-      dots.appendChild(el("span", "dot is-stale",
-        uiT("dash_dot_stale", "● {n} stale").replace("{n}", (row.stale || 0).toLocaleString())));
-      dots.appendChild(el("span", "dot is-missing",
-        uiT("dash_dot_missing", "● {n} missing").replace("{n}", (row.missing || 0).toLocaleString())));
-      wrap.appendChild(dots);
-    }
-    return wrap;
   }
 
   function quickActions(project, lite, stats) {
@@ -622,59 +349,6 @@
       });
     }
     wrap.appendChild(list);
-    return wrap;
-  }
-
-  function qualitySection(stats) {
-    var wrap = el("div", "dash-section");
-    var locale = (stats && stats.qualityLocale) || "";
-    wrap.appendChild(el(
-      "div",
-      "dash-section-label",
-      uiT("dash_quality_dist", "Quality distribution") + (locale ? " — " + locale : ""),
-    ));
-    var card = el("div", "quality-card");
-    var bins = (stats && stats.qualityBins) || [];
-    var total = bins.reduce(function (sum, n) { return sum + (Number(n) || 0); }, 0);
-    if (!total) {
-      card.appendChild(el("p", "empty-state", uiT("dash_no_quality", "No quality scores yet.")));
-      wrap.appendChild(card);
-      return wrap;
-    }
-    // Display high→low to match the mockup.
-    var order = [5, 4, 3, 2, 1, 0];
-    var colors = ["#68d391", "#68d391", "#f6e05e", "#f6e05e", "#fc8181", "#fc8181"];
-    var hist = el("div", "quality-hist");
-    order.forEach(function (idx, i) {
-      var n = Number(bins[idx]) || 0;
-      var bar = el("div", "quality-bar");
-      bar.style.height = Math.max(8, Math.round((n / total) * 100)) + "%";
-      bar.style.background = colors[i];
-      bar.title = String(n);
-      hist.appendChild(bar);
-    });
-    card.appendChild(hist);
-    var axis = el("div", "quality-axis");
-    ["0.5", "0.6", "0.7", "0.8", "0.9", "1.0"].forEach(function (label) {
-      axis.appendChild(el("span", "", label));
-    });
-    card.appendChild(axis);
-
-    var ge80 = (bins[4] || 0) + (bins[5] || 0);
-    var mid = (bins[2] || 0) + (bins[3] || 0);
-    var low = (bins[0] || 0) + (bins[1] || 0);
-    var legend = el("div", "quality-legend");
-    legend.appendChild(el("span", "dot is-done",
-      uiT("dash_quality_excellent", "● {pct}% excellent (≥0.8)")
-        .replace("{pct}", String(Math.round(ge80 / total * 100)))));
-    legend.appendChild(el("span", "dot is-stale",
-      uiT("dash_quality_fair", "● {pct}% fair (0.6–0.8)")
-        .replace("{pct}", String(Math.round(mid / total * 100)))));
-    legend.appendChild(el("span", "dot is-missing",
-      uiT("dash_quality_low", "● {pct}% low (<0.6)")
-        .replace("{pct}", String(Math.round(low / total * 100)))));
-    card.appendChild(legend);
-    wrap.appendChild(card);
     return wrap;
   }
 
@@ -829,19 +503,6 @@
         ? uiT("dash_review_pending", "Review {n} pending strings").replace("{n}", String(pending))
         : uiT("dash_open_review_queue", "Open review queue");
     }
-    var panel = document.getElementById("dash-locales");
-    if (panel) {
-      panel.replaceChildren();
-      if (stats.locales && stats.locales.length) {
-        stats.locales.forEach(function (row) { panel.appendChild(bar(row)); });
-      } else {
-        panel.appendChild(el("p", "empty-state", uiT("dash_no_locales", "No locales configured.")));
-      }
-    }
-    var qualityHost = document.getElementById("dash-quality");
-    if (qualityHost) qualityHost.replaceChildren(qualitySection(stats));
-    var budgetHost = document.getElementById("dash-budget");
-    if (budgetHost) budgetHost.replaceChildren(budgetSection(stats));
   }
 
   function sparkline(values, width, height) {
@@ -867,80 +528,6 @@
       svg.appendChild(line);
     }
     return svg;
-  }
-
-  function money(value) {
-    var n = Number(value) || 0;
-    return "$" + n.toFixed(n >= 100 ? 0 : 2);
-  }
-
-  function budgetSection(stats) {
-    var b = (stats && stats.budget) || {};
-    var wrap = el("div", "dash-section");
-    wrap.appendChild(el("div", "dash-section-label", uiT("dash_cloud_budget", "Cloud budget")));
-    var card = el("div", "quality-card budget-card");
-    var months = b.byMonth || [];
-    if (b.localOnly) {
-      card.appendChild(el(
-        "p", "empty-state",
-        uiT("dash_budget_local_only", "Local only: no cloud calls are allowed, so nothing is spent."),
-      ));
-    } else if (!b.capUsd && !months.length && !b.cloudEnabled) {
-      card.appendChild(el(
-        "p", "empty-state",
-        uiT(
-          "dash_budget_cloud_off",
-          "Cloud translation is off. Local models are free and are not counted here.",
-        ),
-      ));
-    } else {
-      var spent = Number(b.spentUsd) || 0;
-      var cap = Number(b.capUsd) || 0;
-      card.appendChild(el(
-        "div", "budget-line",
-        cap
-          ? uiT("dash_budget_of_cap", "{spent} of {cap} this month")
-            .replace("{spent}", money(spent)).replace("{cap}", money(cap))
-          : uiT("dash_budget_no_cap", "{spent} this month (no ceiling set)")
-            .replace("{spent}", money(spent)),
-      ));
-      if (cap) {
-        var track = el("div", "budget-track");
-        var fill = el("div", "budget-fill");
-        var pct = Math.min(100, Math.round(spent / cap * 100));
-        fill.style.width = pct + "%";
-        if (pct >= 90) fill.classList.add("is-hot");
-        track.appendChild(fill);
-        card.appendChild(track);
-        card.appendChild(el(
-          "div", "budget-sub",
-          uiT("dash_budget_left", "{left} left · mode {mode}")
-            .replace("{left}", money(b.remainingUsd))
-            .replace("{mode}", String(b.mode || "").replace(/_/g, " ")),
-        ));
-      }
-      if (b.projectedUsd != null) {
-        var over = cap && b.projectedUsd > cap;
-        card.appendChild(el(
-          "div", "budget-sub" + (over ? " is-over" : ""),
-          over
-            ? uiT("dash_budget_pace_over", "On pace for {amt} (over the ceiling)")
-              .replace("{amt}", money(b.projectedUsd))
-            : uiT("dash_budget_pace", "On pace for {amt}")
-              .replace("{amt}", money(b.projectedUsd)),
-        ));
-      }
-      if (months.length) {
-        var spark = sparkline(months.map(function (m) { return m.usd; }), 120, 24);
-        spark.setAttribute(
-          "aria-label",
-          uiT("dash_budget_spark", "Spend, last {n} months").replace("{n}", String(months.length)),
-        );
-        card.appendChild(spark);
-      }
-    }
-    wrap.appendChild(card);
-    return wrap;
   }
 
   function trendSection(metrics) {

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import dataclasses
-import os
 from collections.abc import Callable
 from pathlib import Path
 
@@ -35,8 +34,8 @@ def _submit(cfg: ProjectConfig, req: TranslateRequest) -> OpResult:
     overrides: dict[str, str] = {}
     if req.model:
         overrides["--model"] = req.model
-    engine = os.environ.get("LLM_LOCALIZE_ENGINE", "").strip()
-    if engine:  # `translate --engine X` sets this in-process; the queued run must get it too
+    engine = (req.engine or cfg.engine_override or "").strip()
+    if engine:  # a one-run engine (request field or `--engine`) must reach the queued run too
         overrides["--engine"] = engine
     if req.batch_size and req.batch_size != DEFAULT_BATCH_SIZE:
         overrides["--batch-size"] = str(req.batch_size)
@@ -118,6 +117,16 @@ def op_translate(
 ) -> OpResult:
     from .tags import apply_tags
 
+    if req.engine and req.engine != cfg.engine_override and cfg.config_path:
+        # A one-run engine (ADR-156) from web or MCP: load the project with it, so the cost gate and an
+        # in-process run see the engine's provider and models, not the project's.
+        from ..engines import EngineError
+        from ..projects import ConfigError, load_config
+
+        try:
+            cfg = load_config(cfg.config_path, engine_override=req.engine)
+        except (ConfigError, EngineError) as exc:
+            return OpResult(ok=False, exit_code=64, command="translate", summary=str(exc))
     req, early = apply_tags(cfg, req, "translate")
     if early is not None:
         return early

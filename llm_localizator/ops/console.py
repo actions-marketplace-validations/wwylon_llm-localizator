@@ -887,7 +887,7 @@ def analysis_report(
     where: dict[str, list[tuple[str, str]]] = {}
     for ns in scope:
         for key, src in catalog.load(cfg.source_locale, ns).items():
-            if not isinstance(src, str) or cfg.is_skipped(ns, key):
+            if not isinstance(src, str) or cfg.is_skipped(ns, key, src):
                 continue
             source_strings += 1
             source_words += len(src.split())

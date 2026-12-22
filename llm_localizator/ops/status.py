@@ -6,6 +6,7 @@ from collections import Counter
 from dataclasses import asdict, dataclass, field
 
 from ..catalog import StateStore, needs_translation, catalog_for
+from ..catalog.io import read_snapshot
 from ..catalog.history import HistoryStore
 from ..catalog.provenance import provider_of, source_class
 from ..catalog.state import state_key
@@ -85,6 +86,11 @@ def untranslated_copy(src, value, entry: dict, locale: str) -> bool:
 
 def collect(cfg, catalog) -> list[LocaleStatus]:
     state = StateStore(cfg.state_dir) if cfg.state_dir else None
+    with read_snapshot():  # one freshness check per state file, not one per key (code health phase 3)
+        return _collect(cfg, catalog, state)
+
+
+def _collect(cfg, catalog, state: StateStore | None) -> list[LocaleStatus]:
     history = HistoryStore(cfg.history_root())
     namespaces = cfg.namespaces_for(catalog)
     notes = ContextNotes(cfg.context_dir)
@@ -151,7 +157,12 @@ def collect(cfg, catalog) -> list[LocaleStatus]:
 
 
 def collect_missing(cfg, catalog) -> dict[str, list[tuple[str, str, str]]]:
-    """Return {locale: [(namespace, key, reason)]} where reason is 'missing' or 'stale'."""
+    """Return {locale: [(namespace, key, reason)]}.
+
+    ``missing``: no translation in the file. ``unrecorded``: a translation is in the file but has no
+    record (written outside the tool) — run ``adopt``, not ``translate``. ``stale``: the source changed.
+    Same split as ``collect`` (``missing`` / ``no_record`` / ``stale``), so UI and agents see one meaning.
+    """
     state = StateStore(cfg.state_dir) if cfg.state_dir else None
     namespaces = cfg.namespaces_for(catalog)
     notes = ContextNotes(cfg.context_dir)
@@ -171,7 +182,7 @@ def collect_missing(cfg, catalog) -> dict[str, list[tuple[str, str, str]]]:
                     continue
                 entry = state.entry(locale, ns, key) if state else None
                 if entry is None:
-                    items.append((ns, key, "missing"))
+                    items.append((ns, key, "unrecorded"))
                 elif needs_translation(src, entry, **notes.stale_args(ns, key)):
                     items.append((ns, key, "stale"))
         out[locale] = items
@@ -265,6 +276,12 @@ def _status_by_screen(cfg: ProjectConfig, catalog) -> OpResult:
 
 
 def op_status(cfg: ProjectConfig, req: StatusRequest, *, catalog=None) -> OpResult:
+    """Coverage report. One read pass: ``--missing`` and per-screen views also check state files once."""
+    with read_snapshot():
+        return _op_status(cfg, req, catalog=catalog)
+
+
+def _op_status(cfg: ProjectConfig, req: StatusRequest, *, catalog=None) -> OpResult:
     if req.collection and req.collection != "messages":
         from ..projects.collections import get_collection
         from .content import op_content_status
@@ -289,7 +306,9 @@ def op_status(cfg: ProjectConfig, req: StatusRequest, *, catalog=None) -> OpResu
         for loc, rows in missing_map.items():
             if not rows:
                 continue
-            lines.append(f"{loc}: {len(rows)} key(s) need translation")
+            unrecorded = sum(1 for _ns, _k, r in rows if r == "unrecorded")
+            lines.append(f"{loc}: {len(rows) - unrecorded} key(s) need translation"
+                         + (f", {unrecorded} need adopting (llm-localizator adopt)" if unrecorded else ""))
             for ns, key, reason in rows[:50]:
                 lines.append(f"  [{reason}] {ns}.{key}")
         return OpResult(

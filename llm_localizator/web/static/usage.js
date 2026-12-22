@@ -9,12 +9,7 @@
   var periodSelect = document.getElementById("usage-period");
   var exportBtn = document.getElementById("usage-export-btn");
 
-  function el(tag, className, text) {
-    var node = document.createElement(tag);
-    if (className) node.className = className;
-    if (text != null) node.textContent = text;
-    return node;
-  }
+  function el(tag, className, text) { return window.uiEl(tag, className, text); }
 
   function svgEl(tag, attrs, text) {
     var node = document.createElementNS(SVG_NS, tag);

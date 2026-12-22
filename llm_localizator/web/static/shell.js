@@ -23,12 +23,7 @@
     activity: true,
   };
 
-  function el(tag, className, text) {
-    var node = document.createElement(tag);
-    if (className) node.className = className;
-    if (text != null) node.textContent = text;
-    return node;
-  }
+  function el(tag, className, text) { return window.uiEl(tag, className, text); }
 
   // Sidebar sections carry data-roles ("Admin Supervisor"); hide the ones this role
   // cannot use instead of showing a page that refuses it.

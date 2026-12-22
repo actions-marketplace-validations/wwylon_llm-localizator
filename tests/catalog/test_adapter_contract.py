@@ -126,3 +126,58 @@ def test_whole_file_rewrite_warns_once_about_comments(fmt: str, text: str, tmp_p
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         cat.save("en", "app", {"key": "v"})  # second save: silent
+
+
+@pytest.mark.parametrize("fmt", sorted(FORMATS))
+def test_deleted_key_is_gone_and_empty_catalogue_round_trips(fmt: str, tmp_path: Path) -> None:
+    """Code health P1: removing a key removes it; an empty catalogue loads back as empty."""
+    cat = _cat(fmt, tmp_path)
+    cat.save("en", "app", dict(DATA))
+    cat.save("en", "app", {k: v for k, v in DATA.items() if k != "bye"})
+    assert "bye" not in cat.load("en", "app")
+    cat.save("pl", "app", {})
+    assert cat.load("pl", "app") == {}
+
+
+# Formats whose parser rejects garbage. ``po``, ``ios-strings`` and ``properties`` read leniently by
+# design (garbage parses as no keys or odd keys), and the shared-file formats hold every locale in one file.
+STRICT = sorted(set(FORMATS) - {"po", "ios-strings", "properties", "csv", "multilang-json"})
+
+
+#: Formats outside ``FORMATS`` (their own round-trip tests live elsewhere), probed only for the overwrite rule.
+EXTRA_STRICT = {
+    "toml": "i18n/{locale}.toml",
+    "ios-stringsdict": "{locale}.lproj/{namespace}.stringsdict",
+    "xcstrings": "{namespace}.xcstrings",
+    "xliff": "{locale}/{namespace}.xlf",
+    "laravel": "lang/{locale}/{namespace}.php",
+}
+
+
+@pytest.mark.parametrize("fmt", sorted(EXTRA_STRICT))
+def test_unparseable_file_is_never_overwritten_other_formats(fmt: str, tmp_path: Path) -> None:
+    template = EXTRA_STRICT[fmt]
+    cat = build_catalog(fmt, tmp_path, template, "en")
+    target = tmp_path / template.format(locale="de", namespace="app")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("<<< not valid {{{", encoding="utf-8")
+    before = target.read_bytes()
+    with pytest.raises(Exception):
+        cat.save("de", "app", {"greet": "X"})
+    assert target.read_bytes() == before
+
+
+@pytest.mark.parametrize("fmt", STRICT)
+def test_unparseable_file_is_never_overwritten(fmt: str, tmp_path: Path) -> None:
+    """Code health P1: a file the adapter cannot parse raises on load and save, and stays byte-identical."""
+    cat = _cat(fmt, tmp_path)
+    cat.save("de", "app", {"greet": "Hallo"})
+    target = tmp_path / FORMATS[fmt].format(locale="de", namespace="app")
+    assert target.is_file()
+    target.write_text("<<< not valid {{{", encoding="utf-8")
+    before = target.read_bytes()
+    with pytest.raises(Exception):
+        cat.load("de", "app")
+    with pytest.raises(Exception):
+        cat.save("de", "app", {"greet": "X"})
+    assert target.read_bytes() == before

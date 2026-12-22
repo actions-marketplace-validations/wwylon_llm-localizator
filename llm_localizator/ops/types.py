@@ -227,6 +227,8 @@ class TranslateRequest:
     only_missing: bool = False
     # Cloud: one synchronous request per batch (full price, no Message Batches wait).
     sync: bool = False
+    # One-run engine (ADR-156), e.g. "local-4gb": the run and its queued task use it on top of the project.
+    engine: str | None = None
 
 
 @dataclass

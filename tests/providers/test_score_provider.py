@@ -107,7 +107,7 @@ def test_complete_for_with_project_meters(monkeypatch) -> None:
     seen: list[str] = []
     import llm_localizator.providers as providers
 
-    monkeypatch.setattr(providers, "record_provider_spend", lambda project, provider, locale, *, model: seen.append(model))
+    monkeypatch.setattr(providers, "record_provider_spend", lambda project, provider, locale, *, model, possibly_billed=0: seen.append(model))
     complete_for(object(), _Spy(), "pl", CompletionRequest(prompt="x", model="claude-haiku-5-5"))
     assert seen == ["claude-haiku-5-5"]
 

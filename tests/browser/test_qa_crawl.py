@@ -116,10 +116,35 @@ def _qa_crawl():
     return qa_crawl
 
 
+def _run_qa_in_thread(cfg, out_dir: Path):
+    """Run the crawl on its own thread.
+
+    The session ``_browser`` fixture (conftest) keeps a sync Playwright running on the main thread for the whole
+    browser run, and a second ``sync_playwright()`` on that thread fails with "Sync API inside the asyncio loop".
+    A fresh thread has no loop, so the crawl starts its own Playwright as it does outside pytest.
+    """
+    box: dict = {}
+
+    def target() -> None:
+        try:
+            box["result"] = _qa_crawl().run_qa(cfg, out_dir=out_dir, serve=False)
+        except BaseException as exc:  # noqa: BLE001 - re-raised on the test thread
+            box["error"] = exc
+
+    worker = threading.Thread(target=target, name="qa-crawl", daemon=True)
+    worker.start()
+    worker.join(timeout=180)
+    if worker.is_alive():
+        pytest.fail("qa crawl did not finish within 180 s")
+    if "error" in box:
+        raise box["error"]
+    return box["result"]
+
+
 def test_qa_crawl_reports_leftovers_dynamic_text_and_rtl_clipping(site) -> None:
     cfg, tmp = site
     try:
-        summary = _qa_crawl().run_qa(cfg, out_dir=tmp / "out", serve=False)
+        summary = _run_qa_in_thread(cfg, tmp / "out")
     except Exception as exc:  # noqa: BLE001
         if "Executable doesn't exist" in str(exc):
             pytest.skip(f"Chromium unavailable: {exc}")

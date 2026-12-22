@@ -9,12 +9,7 @@
   var C_LOC = "var(--progress-localized)";
   var LOCALE_COLORS = [C_LOC, "var(--progress-locale-line)", C_LLM, C_HUMAN];
 
-  function el(tag, className, text) {
-    var node = document.createElement(tag);
-    if (className) node.className = className;
-    if (text != null) node.textContent = text;
-    return node;
-  }
+  function el(tag, className, text) { return window.uiEl(tag, className, text); }
 
   function svgEl(tag, attrs, text) {
     var node = document.createElementNS(SVG_NS, tag);

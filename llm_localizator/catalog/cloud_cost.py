@@ -181,6 +181,7 @@ def cloud_run_decision(
     batch_size: int,
     enforce_keys: bool = True,
     take_hold: bool = True,
+    own_hold: str | None = None,
 ) -> CloudDecision:
     """Pre-flight for one translate run.
 
@@ -206,7 +207,9 @@ def cloud_run_decision(
 
     store = BudgetStore(cfg.budget_root())
     cap = float(getattr(cfg, "budget_monthly_usd", 0) or 0)
-    remaining = store.remaining(cap)
+    # ``own_hold``: the caller's run reservation; it is money set aside for this very
+    # check, so subtracting it again would refuse a run that fits (code health 2026-12-21).
+    remaining = store.remaining(cap, exclude_hold=own_hold)
     max_usd = 0.0
     batch_usd = 0.0
     keys = 0

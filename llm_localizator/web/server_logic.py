@@ -580,7 +580,8 @@ _OPS_BUST_CATALOG = frozenset({"reconcile", "import", "apply", "scan_decide", "s
 def _coverage_bucket(st: AppState, locale: str, namespace: str, key: str) -> str:
     """Coverage class for one key — matches :func:`overview_stats` counting."""
     source = st.catalog.load(st.cfg.source_locale, namespace)
-    if key not in source or st.cfg.is_skipped(namespace, key):
+    if key not in source or st.cfg.is_skipped(
+            namespace, key, source[key] if isinstance(source[key], str) else None):
         return "missing"
     target = st.catalog.load(locale, namespace)
     if key not in target:
@@ -767,8 +768,8 @@ def _source_total(st: AppState) -> tuple[int, dict[str, int]]:
     total = 0
     for ns in namespaces:
         n = len([
-            k for k in st.catalog.load(st.cfg.source_locale, ns)
-            if not st.cfg.is_skipped(ns, k)
+            k for k, v in st.catalog.load(st.cfg.source_locale, ns).items()
+            if not st.cfg.is_skipped(ns, k, v if isinstance(v, str) else None)
         ])
         per_ns[ns] = n
         total += n

@@ -12,7 +12,8 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .io import append_text_line, rewrite_text_locked
+from .io import append_text_line, update_text_locked
+from .jsonl import jsonl_lines
 from .state import now_iso, state_key
 
 import re
@@ -117,10 +118,7 @@ class ReviewQueue:
         path = self.path_for(locale)
         out: list[ReviewTicket] = []
         if path.exists():
-            for line in path.read_text(encoding="utf-8").splitlines():
-                line = line.strip()
-                if not line:
-                    continue
+            for line in jsonl_lines(path.read_text(encoding="utf-8")):
                 try:
                     raw = json.loads(line)
                 except json.JSONDecodeError:
@@ -134,13 +132,30 @@ class ReviewQueue:
 
     def _rewrite(self, locale: str, tickets: list[ReviewTicket]) -> None:
         self.dir.mkdir(parents=True, exist_ok=True)
-        lines = [t.to_json() for t in tickets]
-        rewrite_text_locked(
-            self.path_for(locale),
-            "\n".join(lines) + ("\n" if lines else ""),
-        )
-        self._cache[locale] = tickets
-        self._stamp[locale] = self._disk_stamp(locale)
+        ours = {t.id: t for t in tickets}
+
+        def _merge(text: str) -> str:
+            # Under the append lock: tickets another process appended since our read are kept,
+            # ours replace theirs by id (code health P0).
+            merged: list[ReviewTicket] = []
+            seen: set[str] = set()
+            for line in jsonl_lines(text):
+                try:
+                    on_disk = ReviewTicket.from_dict(json.loads(line))
+                except json.JSONDecodeError:
+                    continue
+                if on_disk is None or on_disk.id in seen:
+                    continue
+                seen.add(on_disk.id)
+                merged.append(ours.get(on_disk.id, on_disk))
+            merged.extend(t for t in tickets if t.id not in seen)
+            lines = [t.to_json() for t in merged]
+            return "\n".join(lines) + ("\n" if lines else "")
+
+        update_text_locked(self.path_for(locale), _merge)
+        # The file may now hold more than ``tickets``: let the next read load it.
+        self._cache.pop(locale, None)
+        self._stamp.pop(locale, None)
 
     def open_tickets(self, locale: str) -> list[ReviewTicket]:
         return [

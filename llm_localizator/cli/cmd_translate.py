@@ -42,37 +42,25 @@ def keys_from_args(args: argparse.Namespace) -> list[str] | None:
     return list(dict.fromkeys(keys)) or None
 
 
+def request_from_args(args: argparse.Namespace, *, batch_size: int = 10):
+    """The CLI's TranslateRequest: every non-dry run is queued (the shared builder does the rest)."""
+    from ..ops.translate_request import translate_request_from
+
+    params = {k: v for k, v in vars(args).items() if k not in ("keys", "inline")}
+    params["namespaces"] = parse_csv_list(getattr(args, "namespace", None))
+    params["namespace"] = None  # the CLI gives a list; the builder fills the single name back in
+    params["keys"] = keys_from_args(args)
+    return translate_request_from(params, batch_size=batch_size, submit=not bool(getattr(args, "dry_run", False)))
+
+
 def run_submit(args: argparse.Namespace, job: str = "translate") -> int:
     """Enqueue the job via ops (cloud gates stay single-sourced)."""
     cfg = resolve(args.project, args.config)
-    collection = getattr(args, "collection", None)
     from ..ops.translate import op_translate
-    from ..ops.types import TranslateRequest
 
     # *job* is always "translate" here (cli.main routes documents/review to
     # cmd_documents); the parameter stays for the shared run_submit signature.
-    result = op_translate(cfg, TranslateRequest(
-        locales=list(getattr(args, "locales", None) or []) or None,
-        namespace=getattr(args, "namespace", None),
-        namespaces=parse_csv_list(getattr(args, "namespace", None)),
-        collection=collection if collection and collection != "messages" else None,
-        model=getattr(args, "model", None),
-        batch_size=int(getattr(args, "batch_size", None) or cfg.translate_batch_size or 10),
-        force=bool(getattr(args, "force", False)),
-        flagged=bool(getattr(args, "flagged", False)),
-        dry_run=bool(getattr(args, "dry_run", False)),
-        keys=keys_from_args(args),
-        manifest=getattr(args, "manifest", None),
-        multi_sample=getattr(args, "multi_sample", None),
-        only_missing=bool(getattr(args, "only_missing", False)),
-        sync=bool(getattr(args, "sync", False)),
-        submit=not bool(getattr(args, "dry_run", False)),
-        pre_translate=bool(getattr(args, "pre_translate", False)),
-        tags=parse_csv_list(getattr(args, "tags", None)),
-        sample=getattr(args, "sample", None),
-        icu_only=bool(getattr(args, "icu_only", False)),
-        plain_only=bool(getattr(args, "plain_only", False)),
-    ))
+    result = op_translate(cfg, request_from_args(args, batch_size=cfg.translate_batch_size or 10))
     if result.summary:
         print(result.summary)
     for line in result.lines:

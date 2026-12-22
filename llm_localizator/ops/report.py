@@ -108,7 +108,9 @@ def gather(cfg: ProjectConfig, *, locales: list[str] | None = None, review_limit
     if cap > 0:
         store = BudgetStore(cfg.budget_root())
         facts["spend"] = {"month_usd": round(store.month_total(), 4), "cap_usd": cap,
-                          "remaining_usd": round(store.remaining(cap), 4)}
+                          "remaining_usd": round(store.remaining(cap), 4),
+                          # Failed calls with no usage returned: maybe billed, amount not known.
+                          "unknown_cost_calls": store.unknown_calls()}
     else:
         facts["spend"] = None
 

@@ -18,7 +18,7 @@ def test_compact_skips_rewrite_when_under_retention(tmp_path, monkeypatch) -> No
     store = HistoryStore(tmp_path, retention=5)
     _write(store.path_for("pl"), 3)
     calls = []
-    monkeypatch.setattr(hist_mod, "rewrite_text_locked", lambda *a, **k: calls.append(a))
+    monkeypatch.setattr(hist_mod, "update_text_locked", lambda *a, **k: calls.append(a))
     store.compact("pl")
     assert calls == []
 

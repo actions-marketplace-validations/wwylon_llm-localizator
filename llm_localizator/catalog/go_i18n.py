@@ -138,6 +138,9 @@ class GoI18nCatalog(Catalog):
 
     def save(self, locale: str, namespace: str | None, messages: FlatMessages) -> None:
         path = self.path_for(locale, namespace)
+        if path.exists():
+            # Raises on a file we cannot parse: overwriting it would lose the user's content (code health P1).
+            self.load(locale, namespace)
         old = {e["id"]: e for e in _read_raw(path)}
         # Existing keys keep file order; new keys follow, sorted.
         order = [k for k in old if k in messages]

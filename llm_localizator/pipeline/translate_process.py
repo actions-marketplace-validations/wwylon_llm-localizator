@@ -109,6 +109,14 @@ def _try_glossary_answer(st: _Run, lc: _Loc, item) -> bool:
     if not answer:
         return False
     locale = lc.locale
+    # Same re-check as the TM path: a person may have verified or edited the key since it was selected.
+    if not accept_allowed(
+        item.source, st.state.entry(locale, item.namespace, item.key),
+        force=st.force, allow_current=st.only_keys is not None,
+        context=st.notes.stale_args(item.namespace, item.key),
+    ):
+        st.done += 1
+        return True
     prev = st.catalog.load(locale, item.namespace).get(item.key)
     st.done += 1
     if prev == answer and not st.force:

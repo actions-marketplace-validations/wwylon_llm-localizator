@@ -45,7 +45,7 @@ def key_statuses(st, locale: str) -> dict[str, str]:
         source = st.catalog.load(src_locale, ns)
         target = st.catalog.load(locale, ns) if locale != src_locale else source
         for key, src in source.items():
-            if st.cfg.is_skipped(ns, key):
+            if st.cfg.is_skipped(ns, key, src if isinstance(src, str) else None):
                 continue
             entry = st.store.entry(locale, ns, key) if st.store else None
             if locale == src_locale:

@@ -9,6 +9,9 @@ import random
 import tempfile
 import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 
 # Windows often denies ``os.replace`` while another handle (web UI, AV, indexer)
@@ -214,6 +217,55 @@ def rewrite_text_locked(path: Path, text: str) -> None:
             atomic_write_text(path, text)
         finally:
             _unlock_file(fh)
+
+
+@contextmanager
+def file_write_lock(path: Path) -> Iterator[None]:
+    """Hold the same thread + cross-process lock as appends while a caller reads, merges and writes *path*.
+
+    For read-merge-write cycles that cannot be expressed as one ``transform`` (code health P1).
+    """
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lock_path = path.with_name(path.name + ".lock")
+    with _append_lock_for(path), lock_path.open("a+b") as fh:
+        _lock_file(fh)
+        try:
+            yield
+        finally:
+            _unlock_file(fh)
+
+
+_READ_SNAPSHOT: ContextVar[set | None] = ContextVar("llm_localize_read_snapshot", default=None)
+
+
+@contextmanager
+def read_snapshot() -> Iterator[None]:
+    """A read pass over many keys: each cached store file is checked for changes once, not per lookup.
+
+    ``status`` and ``validate`` spent most of their time on a ``stat`` per key (code health phase 3). A change
+    made by another process during the pass is seen by the next pass. Re-entrant; per thread / task.
+    """
+    if _READ_SNAPSHOT.get() is not None:
+        yield
+        return
+    token = _READ_SNAPSHOT.set(set())
+    try:
+        yield
+    finally:
+        _READ_SNAPSHOT.reset(token)
+
+
+def checked_in_snapshot(owner: object, name: str) -> bool:
+    """True when ``owner`` already checked ``name`` in the current :func:`read_snapshot` (else marks it)."""
+    seen = _READ_SNAPSHOT.get()
+    if seen is None:
+        return False
+    token = (id(owner), name)
+    if token in seen:
+        return True
+    seen.add(token)
+    return False
 
 
 def update_text_locked(path: Path, transform) -> None:

@@ -36,30 +36,32 @@ class DiscussionStore(JsonItemsStore):
 
     def add(self, ref: str, *, text: str, by: str) -> dict[str, Any]:
         """Append a comment; a comment on a resolved thread reopens it."""
-        items = self.items()
-        thread = items.setdefault(ref, {"ref": ref, "comments": [], "resolved": False})
-        thread["comments"].append({
-            "n": len(thread["comments"]) + 1, "by": by, "at": now_iso(), "text": text,
-            "mentions": parse_mentions(text),
-        })
-        thread["resolved"] = False
-        thread.pop("resolved_by", None)
-        thread.pop("resolved_at", None)
-        self._write(items)
+        with self._mutating():
+            items = self.items()
+            thread = items.setdefault(ref, {"ref": ref, "comments": [], "resolved": False})
+            thread["comments"].append({
+                "n": len(thread["comments"]) + 1, "by": by, "at": now_iso(), "text": text,
+                "mentions": parse_mentions(text),
+            })
+            thread["resolved"] = False
+            thread.pop("resolved_by", None)
+            thread.pop("resolved_at", None)
+            self._write(items)
         return thread
 
     def set_resolved(self, ref: str, resolved: bool, by: str) -> dict[str, Any] | None:
-        items = self.items()
-        thread = items.get(ref)
-        if thread is None:
-            return None
-        thread["resolved"] = resolved
-        if resolved:
-            thread["resolved_by"], thread["resolved_at"] = by, now_iso()
-        else:
-            thread.pop("resolved_by", None)
-            thread.pop("resolved_at", None)
-        self._write(items)
+        with self._mutating():
+            items = self.items()
+            thread = items.get(ref)
+            if thread is None:
+                return None
+            thread["resolved"] = resolved
+            if resolved:
+                thread["resolved_by"], thread["resolved_at"] = by, now_iso()
+            else:
+                thread.pop("resolved_by", None)
+                thread.pop("resolved_at", None)
+            self._write(items)
         return thread
 
     def open_counts(self) -> dict[str, int]:

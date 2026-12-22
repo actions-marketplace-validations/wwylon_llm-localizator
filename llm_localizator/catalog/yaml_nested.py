@@ -76,6 +76,9 @@ class YamlNestedCatalog(Catalog):
 
     def save(self, locale: str, namespace: str | None, messages: FlatMessages) -> None:
         path = self.path_for(locale, namespace)
+        if path.exists():
+            # Raises on a file we cannot parse: overwriting it would lose the user's content (code health P1).
+            self.load(locale, namespace)
         path.parent.mkdir(parents=True, exist_ok=True)
 
         # Preserve the file's existing wrapper convention rather than imposing

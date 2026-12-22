@@ -32,12 +32,13 @@ class DraftStore(JsonItemsStore):
 
     def put(self, locale: str, namespace: str, key: str, **fields: Any) -> dict[str, Any]:
         """Store a draft; a newer draft for the same key replaces the older one."""
-        items = self.items()
         entry = {
             "locale": locale, "namespace": namespace, "key": key, "ts": now_iso(), **fields,
         }
-        items[draft_id(locale, namespace, key)] = entry
-        self._write(items)
+        with self._mutating():
+            items = self.items()
+            items[draft_id(locale, namespace, key)] = entry
+            self._write(items)
         return entry
 
     def discard(self, did: str) -> bool:

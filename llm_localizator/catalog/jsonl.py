@@ -36,6 +36,18 @@ def iter_jsonl_objects(path: Path) -> Iterator[tuple[dict, str]]:
         return
 
 
+def jsonl_lines(text: str) -> Iterator[str]:
+    """Non-empty rows of JSONL *text*, stripped.
+
+    Not ``str.splitlines()``: that also splits on U+2028, U+2029 and U+0085, which JSON leaves raw inside
+    strings, so one row became two broken ones and compaction dropped it (code health A2).
+    """
+    for line in text.split("\n"):
+        stripped = line.strip()
+        if stripped:
+            yield stripped
+
+
 def load_jsonl_objects(
     path: Path,
     *,

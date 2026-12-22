@@ -7,6 +7,7 @@ once. Honours a sane Retry-After header. Ollama does not use this helper.
 from __future__ import annotations
 
 import json
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -55,6 +56,20 @@ def retry_after_delay(headers: Any, fallback: float, *, max_delay: float = DEFAU
     return min(seconds, max_delay)
 
 
+_BILLING = threading.local()
+
+
+def take_possibly_billed() -> int:
+    """Attempts of this thread's last ``urlopen_json`` call that were sent but returned no usable answer.
+
+    Timeouts and broken connections after sending count (the provider may have billed them); HTTP 4xx and
+    "cannot connect" do not. Reading resets the count (code health P0).
+    """
+    n = int(getattr(_BILLING, "possibly_billed", 0) or 0)
+    _BILLING.possibly_billed = 0
+    return n
+
+
 def urlopen_json(
     req: urllib.request.Request,
     timeout_s: float | int,
@@ -71,6 +86,7 @@ def urlopen_json(
     attempts = max(1, int(max_attempts))
     delay = float(base_delay_s)
     last_error: ProviderError | None = None
+    _BILLING.possibly_billed = 0
     for attempt in range(attempts):
         try:
             with opener(req, timeout=timeout_s) as response:
@@ -89,14 +105,17 @@ def urlopen_json(
         except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
             # Transient network failure: retried like a 5xx, then reported.
             if isinstance(exc, urllib.error.URLError):
-                last_error = ProviderError(f"{kind} unreachable: {exc}")
+                last_error = ProviderError(f"{kind} unreachable: {exc}")  # never reached the API: not billed
             else:
+                # Sent, then timed out or cut off: the provider may have billed it with no usage returned.
+                _BILLING.possibly_billed += 1
                 last_error = ProviderError(f"{kind} request failed: {exc}")
             if attempt >= attempts - 1:
                 raise last_error from exc
             sleep(min(delay, max_delay_s))
             delay = min(delay * 2, max_delay_s)
         except (OSError, json.JSONDecodeError) as exc:
+            _BILLING.possibly_billed += 1  # a response started arriving, so the request was processed
             raise ProviderError(f"{kind} request failed: {exc}") from exc
     if last_error is not None:
         raise last_error

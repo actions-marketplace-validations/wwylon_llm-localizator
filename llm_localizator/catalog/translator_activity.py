@@ -10,8 +10,8 @@ import json
 from collections import defaultdict, deque
 from pathlib import Path
 
-from .io import append_text_line, atomic_write_text
-from .jsonl import iter_jsonl_objects
+from .io import append_text_line, update_text_locked
+from .jsonl import iter_jsonl_objects, jsonl_lines
 from .state import now_iso
 
 __all__ = [
@@ -80,21 +80,20 @@ def _trim(path: Path, retention: int) -> None:
             return
     except OSError:
         return
-    keep: deque[str] = deque(maxlen=max(1, retention))
-    total = 0
+    def _last_rows(text: str) -> str:
+        # Under the append lock: a row added meanwhile is kept (code health P0).
+        keep: deque[str] = deque(maxlen=max(1, retention))
+        keep.extend(jsonl_lines(text))
+        return "\n".join(keep) + "\n" if keep else ""
+
     try:
         with path.open("r", encoding="utf-8") as fh:
-            for line in fh:
-                stripped = line.rstrip("\n")
-                if not stripped:
-                    continue
-                keep.append(stripped)
-                total += 1
+            rows = sum(1 for line in fh if line.strip())
     except OSError:
         return
-    if total <= retention:
+    if rows <= retention:
         return
-    atomic_write_text(path, "\n".join(keep) + "\n")
+    update_text_locked(path, _last_rows)
 
 
 def summarize_activity(

@@ -185,7 +185,7 @@ def _source_map(cfg: ProjectConfig, catalog) -> dict[tuple[str, str], str]:
     out: dict[tuple[str, str], str] = {}
     for ns in cfg.namespaces_for(catalog):
         for key, value in catalog.load(cfg.source_locale, ns).items():
-            if not cfg.is_skipped(ns, key):
+            if not cfg.is_skipped(ns, key, value if isinstance(value, str) else None):
                 out[(ns, key)] = value
     return out
 
@@ -385,7 +385,7 @@ def _source_string_count(cfg: ProjectConfig, catalog) -> int:
     total = 0
     for ns in cfg.namespaces_for(catalog):
         for key, src in catalog.load(cfg.source_locale, ns).items():
-            if isinstance(src, str) and not cfg.is_skipped(ns, key):
+            if isinstance(src, str) and not cfg.is_skipped(ns, key, src):
                 total += 1
     return total
 

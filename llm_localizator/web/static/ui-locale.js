@@ -350,6 +350,14 @@
     return fallback != null ? fallback : key;
   };
 
+  /** The one DOM helper page scripts share (code health phase 4): element with optional class and text. */
+  window.uiEl = function (tag, className, text) {
+    var node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text != null) node.textContent = text;
+    return node;
+  };
+
   window.uiTEn = function (key) {
     var loc = window.uiLocale;
     if (loc && typeof loc.tEn === "function") return loc.tEn(key);

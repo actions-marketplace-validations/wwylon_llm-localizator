@@ -223,7 +223,9 @@ def project_provider(project) -> Provider:
     )
 
 
-def record_provider_spend(project, provider: Provider, locale: str, *, model: str) -> None:
+def record_provider_spend(
+    project, provider: Provider, locale: str, *, model: str, possibly_billed: int = 0,
+) -> None:
     """Meter spend after a cloud completion. The one guard for every caller.
 
     Local providers and projects without ``allow_cloud`` are never metered.
@@ -236,6 +238,13 @@ def record_provider_spend(project, provider: Provider, locale: str, *, model: st
     kind = (getattr(provider, "kind", "") or "").strip().lower()
     if kind not in _CLOUD_KINDS:
         return
+    if possibly_billed > 0:
+        # Attempts sent and then timed out or cut off (retried or not): the provider may have billed them
+        # with no usage returned. Logged as unknown, never as an invented amount (code health P0).
+        BudgetStore(project.budget_root()).record_unknown(
+            locale=locale, model=model, count=possibly_billed,
+            note=f"{type(provider).__name__}: sent, no usage returned (timeout or cut off)",
+        )
     usage = provider.usage()
     if not isinstance(usage, dict):
         return
@@ -287,14 +296,19 @@ def metered_complete(project, provider: Provider, locale: str, request: Completi
     Safe to call from several threads when each thread has its own provider object
     (``last_usage`` is per object); the spend ledger write is serialized.
     """
+    from .http_retry import take_possibly_billed
+
+    take_possibly_billed()  # start from zero for this call
     try:
         text = provider.complete(request)
     except Exception:
         # A call can fail after the provider billed it (e.g. cut off at the
         # token limit); usage is only set once a response arrived.
         with _SPEND_LOCK:
-            record_provider_spend(project, provider, locale, model=request.model)
+            record_provider_spend(project, provider, locale, model=request.model,
+                                  possibly_billed=take_possibly_billed())
         raise
     with _SPEND_LOCK:
-        record_provider_spend(project, provider, locale, model=request.model)
+        record_provider_spend(project, provider, locale, model=request.model,
+                              possibly_billed=take_possibly_billed())
     return text

@@ -171,6 +171,7 @@ def _budget_card(cfg) -> dict:
         "capUsd": cap,
         "spentUsd": spent,
         "remainingUsd": round(max(0.0, cap - spent), 6) if cap > 0 else None,
+        "unknownCostCalls": store.unknown_calls(),
         "projectedUsd": projected,
         "mode": getattr(cfg, "budget_mode", "on_request") or "on_request",
         "localOnly": bool(getattr(cfg, "local_only", False)),

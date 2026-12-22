@@ -71,14 +71,15 @@ class ScanDecisions(JsonItemsStore):
         """Record a decision. An ``applied`` item is never demoted by accept or ignore."""
         if status not in STATUSES:
             raise ValueError(f"unknown decision status {status!r}")
-        items = self.items()
-        current = items.get(item_id) or {}
-        if current.get("status") == APPLIED and status != APPLIED:
-            return current
-        entry = {**current, **{k: v for k, v in fields.items() if v not in (None, "")}}
-        entry.update({"kind": kind, "status": status, "by": by, "ts": now_iso()})
-        items[item_id] = entry
-        self._write(items)
+        with self._mutating():
+            items = self.items()
+            current = items.get(item_id) or {}
+            if current.get("status") == APPLIED and status != APPLIED:
+                return current
+            entry = {**current, **{k: v for k, v in fields.items() if v not in (None, "")}}
+            entry.update({"kind": kind, "status": status, "by": by, "ts": now_iso()})
+            items[item_id] = entry
+            self._write(items)
         return entry
 
     def reset(self, item_id: str) -> bool:

@@ -100,12 +100,13 @@ class MessageIndex:
         _source: dict | None = None,
         _targets: dict[str, dict] | None = None,
     ) -> IndexRow | None:
-        if st.cfg.is_skipped(ns, key):
-            return None
         source = _source if _source is not None else st.catalog.load(st.cfg.source_locale, ns)
         if key not in source:
             return None
         src = source[key]
+        # Pass the source: source-text skip rules (exclude_source) must hide the same rows as status.
+        if st.cfg.is_skipped(ns, key, src if isinstance(src, str) else None):
+            return None
         if not locales:
             locales = st.cfg.targets[:1]
         primary = locales[0] if locales else ""

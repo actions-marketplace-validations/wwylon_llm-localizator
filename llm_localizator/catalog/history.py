@@ -12,7 +12,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from .state import now_iso, state_key
-from .io import append_text_line, rewrite_text_locked
+from .io import append_text_line, update_text_locked
+from .jsonl import jsonl_lines
 
 __all__ = ["HistoryEvent", "HistoryStore", "DEFAULT_RETENTION", "make_history_event"]
 
@@ -188,41 +189,46 @@ class HistoryStore:
             out[sk] = event
         return out
 
-    def _compact(self, locale: str) -> None:
-        path = self.path_for(locale)
-        if not path.exists():
-            return
+    def _retain(self, text: str) -> tuple[list[str], int]:
+        """Lines kept by compaction (last ``retention`` per key, chronological) and the input row count."""
         by_key: dict[str, list[tuple[int, str, str]]] = defaultdict(list)
         total = 0
         seq = 0
-        try:
-            with path.open("r", encoding="utf-8") as fh:
-                for line in fh:
-                    line = line.strip()
-                    if not line:
-                        continue
-                    total += 1
-                    try:
-                        raw = json.loads(line)
-                    except json.JSONDecodeError:
-                        continue
-                    if not isinstance(raw, dict):
-                        continue
-                    sk = state_key(str(raw.get("namespace") or ""), str(raw.get("key") or ""))
-                    ts = str(raw.get("ts") or "")
-                    by_key[sk].append((seq, ts, line))
-                    seq += 1
-        except OSError:
-            return
+        for line in jsonl_lines(text):
+            total += 1
+            try:
+                raw = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(raw, dict):
+                continue
+            sk = state_key(str(raw.get("namespace") or ""), str(raw.get("key") or ""))
+            by_key[sk].append((seq, str(raw.get("ts") or ""), line))
+            seq += 1
         retained: list[tuple[int, str, str]] = []
         for rows in by_key.values():
             retained.extend(rows[-self.retention :])
         # Keep global chronological order (ts, then original sequence).
         retained.sort(key=lambda item: (item[1], item[0]))
-        lines = [item[2] for item in retained]
+        return [item[2] for item in retained], total
+
+    def _compact(self, locale: str) -> None:
+        path = self.path_for(locale)
+        if not path.exists():
+            return
+        try:
+            lines, total = self._retain(path.read_text(encoding="utf-8"))
+        except OSError:
+            return
         if len(lines) == total:
             return  # nothing to drop: skip the whole-file rewrite
-        rewrite_text_locked(path, "\n".join(lines) + ("\n" if lines else ""))
+
+        def _compacted(text: str) -> str:
+            # Recomputed under the append lock: rows appended since the check above survive (code health P0).
+            kept, _ = self._retain(text)
+            return "\n".join(kept) + ("\n" if kept else "")
+
+        update_text_locked(path, _compacted)
 
 
 def make_history_event(

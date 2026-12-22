@@ -94,6 +94,9 @@ def _handler_source(command: str, helpers: dict[str, str]) -> str:
         cls = getattr(op_types, cls_name, None)
         if cls is not None:
             src += " ".join(f'"{f.name}"' for f in fields(cls))
+    # ``translate_request_from`` reads every TranslateRequest field (tests/ops/test_translate_request.py).
+    if re.search(r"\btranslate_request_from\(", src):
+        src += " ".join(f'"{f.name}"' for f in fields(op_types.TranslateRequest))
     return src
 
 

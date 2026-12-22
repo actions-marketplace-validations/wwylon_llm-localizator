@@ -55,7 +55,7 @@ def propagate_identical(
         for other, src in source_map.items():
             if ns == namespace and other == key:
                 continue
-            if src != source_text or cfg.is_skipped(ns, other):
+            if src != source_text or cfg.is_skipped(ns, other, src if isinstance(src, str) else None):
                 continue
             if not isinstance(src, str):
                 continue
