@@ -9,8 +9,8 @@ from __future__ import annotations
 import json
 import logging
 
-from .io import append_text_line, rewrite_text_locked
-from .jsonl import iter_jsonl_objects
+from .io import append_text_line, update_text_locked
+from .jsonl import iter_jsonl_objects, jsonl_lines
 from .state import now_iso
 
 __all__ = ["ACTIONS_NAME", "log_action", "read_actions"]
@@ -53,8 +53,8 @@ def log_action(
         path.parent.mkdir(parents=True, exist_ok=True)
         append_text_line(path, json.dumps(row, ensure_ascii=False))
         if path.stat().st_size > _MAX_BYTES:
-            lines = path.read_text(encoding="utf-8").splitlines()[-_KEEP_ROWS:]
-            rewrite_text_locked(path, "\n".join(lines) + "\n")
+            # Trim under the append lock so a row written meanwhile is kept (code health P0).
+            update_text_locked(path, lambda text: "\n".join(list(jsonl_lines(text))[-_KEEP_ROWS:]) + "\n")
     except Exception:  # noqa: BLE001 - history is best effort
         _log.warning("could not record action %s", command, exc_info=True)
 

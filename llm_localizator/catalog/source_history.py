@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from .jsonl import jsonl_lines
 from .state import now_iso, state_key
 
 __all__ = ["SOURCE_HISTORY_NAME", "SourceHistory"]
@@ -26,10 +27,7 @@ class SourceHistory:
         if not self.path.exists():
             return []
         out: list[dict] = []
-        for line in self.path.read_text(encoding="utf-8").splitlines():
-            line = line.strip()
-            if not line:
-                continue
+        for line in jsonl_lines(self.path.read_text(encoding="utf-8")):
             try:
                 row = json.loads(line)
             except json.JSONDecodeError:

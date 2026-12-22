@@ -100,7 +100,7 @@ def translator_bundle(st: AppState, locale: str) -> dict:
         source = st.catalog.load(source_locale, ns)
         target = st.catalog.load(locale, ns)
         for key, src in sorted(source.items()):
-            if st.cfg.is_skipped(ns, key):
+            if st.cfg.is_skipped(ns, key, src if isinstance(src, str) else None):
                 continue
             tgt = target.get(key, "")
             entries.append({
@@ -134,7 +134,7 @@ def by_target_index(st: AppState, locale: str) -> dict[str, list[dict]]:
         source = st.catalog.load(source_locale, ns)
         target = st.catalog.load(locale, ns)
         for key in source:
-            if st.cfg.is_skipped(ns, key):
+            if st.cfg.is_skipped(ns, key, source[key] if isinstance(source[key], str) else None):
                 continue
             tgt = target.get(key, "")
             if tgt:
@@ -155,7 +155,7 @@ def translator_lookup(
     source = st.catalog.load(st.cfg.source_locale, namespace)
     if key not in source:
         raise ValueError(f"{key!r} not in namespace {namespace!r}")
-    if st.cfg.is_skipped(namespace, key):
+    if st.cfg.is_skipped(namespace, key, source[key] if isinstance(source[key], str) else None):
         raise ValueError(f"{key!r} is skipped")
     target = st.catalog.load(locale, namespace)
     return {

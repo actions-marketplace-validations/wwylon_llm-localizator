@@ -227,14 +227,23 @@ def test_setup_wizard_starts_with_engine_step(ui) -> None:
     _no_errors(ui)
 
 
-def test_dashboard_approach_step_records_choice(ui) -> None:
-    """W6: the getting-started approach step has a real button (approach op) instead of only the CLI hint."""
-    _open(ui, "/app/")
-    ui.page.wait_for_selector(".dash-approach-use", timeout=20000)
-    ui.page.select_option(".dash-approach-select", "agent")
-    ui.page.click(".dash-approach-use")
-    # The op probes the machine (Ollama), then the server reloads the config and the guide marks the step done.
-    ui.page.wait_for_function("() => !document.querySelector('.dash-approach-use')", timeout=30000)
+def test_setup_wizard_approach_step_records_choice(ui) -> None:
+    """W6 / ADR-165: the approach is chosen in the setup wizard (Home's checklist links there) and saved to config.
+
+    The dashboard's own approach button went with the ADR-165 redesign; this follows the path the UI offers now.
+    """
+    _open(ui, "/setup")
+    ui.page.wait_for_selector(".wizard-step.is-current", timeout=15000)
+    titles = [t.strip() for t in ui.page.locator(".wizard-step").all_inner_texts()]
+    approach_at = titles.index("How to translate")
+    for _ in range(approach_at):
+        ui.page.get_by_role("button", name="Next").click()
+    ui.page.wait_for_selector(f".wizard-step.is-current:nth-child({approach_at + 1})", timeout=5000)
+    ui.page.check(".setup-approach-row input[value='agent']")
+    ui.page.get_by_role("button", name="Next").click()  # to Finish
+    ui.page.wait_for_selector(f".wizard-step.is-current:nth-child({approach_at + 2})", timeout=5000)
+    ui.page.locator(".ops-actions .btn-primary").click()  # the last step's primary button saves
+    ui.page.wait_for_selector(".wizard-title:has-text('Saved')", timeout=30000)
     assert 'approach = "agent"' in (ui.src.root / ".llm-localize.toml").read_text(encoding="utf-8")
     _no_errors(ui)
 

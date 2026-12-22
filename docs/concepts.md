@@ -34,7 +34,7 @@ not in your repository. To take both to another computer, see [moving-projects.m
 |---|---|
 | **data home** | Where state, history, scores, translation memory and review tickets live. Default `data_home = "engine"`: `~/.llm_localize/data/<name>/` on this machine. `data_home = "project"`: beside the config, committed with the repo (ADR-112). |
 | **state** | Per key: the source hash it was translated from, the model, the status. This is how "stale" is detected. The key and hash format is frozen (ADR-7). |
-| **status** | `missing`, `stale`, `untranslated`, `machine`, `llm_reviewed`, `agent`, `human`, `verified`, `needs_better_model`. Keys marked verified or locked (web editor row actions) are never overwritten without `--force`. |
+| **status** | `missing`, `stale`, `untranslated`, `machine`, `llm_reviewed`, `agent`, `human`, `verified`, `needs_better_model`. Keys marked verified or locked (web editor row actions) are never overwritten without `--force`. A translation that is in the file with no record at all is **unrecorded** (`status --missing` lists it as such): `adopt` records it, `translate` leaves it alone. |
 | **stale** | The source text changed after the translation was made, so it needs retranslating. |
 | **no state record** | A target value exists but the engine never recorded it (hand or agent edit). Translate leaves it alone and says so; `adopt` records it. See [existing-project.md](existing-project.md). |
 | **provenance stamp** | Who wrote a value: `machine`, `agent` or `human` (ADR-19). Out-of-band edits get stamped by `adopt`. |

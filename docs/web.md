@@ -321,6 +321,8 @@ same commands as the CLI (validate, ingest-visual, status, adopt,
 agent-backlog, agent-hardcoded, explain-scan, hardcoded-hunt, discover, sync, translate,
 improve, review, estimate-cost, rescore, import, export) via
 `POST /api/ops/<command>`. Each form supports dry-run where the CLI does.
+`POST /api/ops/translate` takes the same options as `llm-localizator translate`, including `engine`
+(for example `"engine": "local-4gb"`): that run and its queued task use the engine on top of the project.
 Validate’s **Layout** checkbox maps to `--check-layout` (V28). Ingest-visual
 loads consumer findings JSONL into `.llm-review` — see
 [visual-findings.md](visual-findings.md).

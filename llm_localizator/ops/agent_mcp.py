@@ -86,8 +86,10 @@ def request_localization(
             ok=False, exit_code=1, command="translate",
             summary=quote.summary, lines=quote.lines, data=quote.data,
         )
-    result = op_translate(cfg, TranslateRequest(
-        locales=locales, keys=list(keys), submit=True,
+    from .translate_request import translate_request_from
+
+    result = op_translate(cfg, translate_request_from(
+        {"locales": locales, "keys": list(keys)}, batch_size=cfg.translate_batch_size or 10, submit=True,
     ))
     result.data = {**quote.data, **result.data}
     if quote.summary and quote.summary not in result.lines:

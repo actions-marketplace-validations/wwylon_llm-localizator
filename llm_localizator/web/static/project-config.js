@@ -22,12 +22,7 @@
     return uiT(key);
   }
 
-  function el(tag, className, text) {
-    var node = document.createElement(tag);
-    if (className) node.className = className;
-    if (text != null) node.textContent = text;
-    return node;
-  }
+  function el(tag, className, text) { return window.uiEl(tag, className, text); }
 
   function t(key, fallback, vars) {
     var loc = window.uiLocale;

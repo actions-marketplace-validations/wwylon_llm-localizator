@@ -11,7 +11,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from .io import atomic_write_text, read_json
+from .io import atomic_write_text, file_write_lock, read_json
 from .state import is_verified, now_iso
 
 __all__ = ["TaskStore", "task_progress", "tasks_path"]
@@ -49,22 +49,25 @@ class TaskStore:
 
     def create(self, *, name: str, keys: list[str], assignees: dict[str, str], due: str,
                by: str) -> dict[str, Any]:
-        items = self.items()
-        n = 1 + max((int(i[2:]) for i in items if i[2:].isdigit()), default=0)
-        task_id = f"T-{n:03d}"
-        items[task_id] = {
-            "id": task_id, "name": name, "keys": sorted(dict.fromkeys(keys)),
-            "assignees": dict(assignees), "due": due, "created_by": by, "created_at": now_iso(),
-        }
-        self._write(items)
+        # Locked read-change-write: two people creating tasks at once must not get the same id (code health P0).
+        with file_write_lock(self.path):
+            items = self.items()
+            n = 1 + max((int(i[2:]) for i in items if i[2:].isdigit()), default=0)
+            task_id = f"T-{n:03d}"
+            items[task_id] = {
+                "id": task_id, "name": name, "keys": sorted(dict.fromkeys(keys)),
+                "assignees": dict(assignees), "due": due, "created_by": by, "created_at": now_iso(),
+            }
+            self._write(items)
         return items[task_id]
 
     def delete(self, task_id: str) -> bool:
-        items = self.items()
-        if task_id not in items:
-            return False
-        del items[task_id]
-        self._write(items)
+        with file_write_lock(self.path):
+            items = self.items()
+            if task_id not in items:
+                return False
+            del items[task_id]
+            self._write(items)
         return True
 
     def assigned_keys(self, user: str, locale: str) -> set[str]:

@@ -122,7 +122,7 @@ def _post_after_open(ui, body: dict) -> dict:
     return _post(ui, "/api/workflow", body)
 
 
-def test_operations_card_and_dashboard_line_and_editor_chip(ui) -> None:
+def test_operations_link_workflow_tabs_and_editor_chip(ui) -> None:
     res = _post_after_open(ui, {"workflows": {
         "default": {"script": [{"type": "verify"}]},
         "arabic": {"script": [{"type": "verify"}], "locales": ["ar"]},
@@ -135,9 +135,11 @@ def test_operations_card_and_dashboard_line_and_editor_chip(ui) -> None:
     link.wait_for()
     assert link.get_attribute("href") == "/app/workflow"
 
-    ui.page.goto(ui.base + "/app")
-    ui.page.locator(".locale-workflow").first.wait_for()
-    text = " ".join(ui.page.locator(".locale-workflow").all_inner_texts())
+    # Home's per-locale workflow line went with the dashboard locale bars (ADR-165, amended 2026-12-01);
+    # the Workflow page lists every workflow.
+    ui.page.goto(ui.base + "/app/workflow")
+    ui.page.locator(".wf-tab").first.wait_for()
+    text = " ".join(ui.page.locator(".wf-tab").all_inner_texts())
     assert "arabic" in text and "default" in text
 
     ui.page.goto(ui.base + "/app/editor")

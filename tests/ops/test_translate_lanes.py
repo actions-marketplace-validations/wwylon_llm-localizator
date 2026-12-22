@@ -50,6 +50,10 @@ def test_queued_translate_carries_the_engine(project_root, make_config, monkeypa
 
     monkeypatch.setattr(op_mod, "enqueue_namespace_jobs", fake_enqueue)
     monkeypatch.setattr(op_mod, "check_ollama_model", lambda *a, **k: None)
-    monkeypatch.setenv("LLM_LOCALIZE_ENGINE", "local-4gb")
+    cfg.engine_override = "local-4gb"  # what load_config sets for `translate --engine local-4gb`
     op_mod._submit(cfg, TranslateRequest(locales=["pl"]))
     assert seen.get("--engine") == "local-4gb"
+    seen.clear()
+    cfg.engine_override = None
+    op_mod._submit(cfg, TranslateRequest(locales=["pl"], engine="local-8gb"))  # web / MCP request field
+    assert seen.get("--engine") == "local-8gb"

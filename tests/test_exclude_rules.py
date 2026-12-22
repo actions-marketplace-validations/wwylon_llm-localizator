@@ -48,3 +48,23 @@ def test_default_is_empty(tmp_path):
     cfg = _cfg(tmp_path, "")
     assert cfg.exclude_keys == () and cfg.exclude_source == ()
     assert not cfg.is_skipped("app", "x", "anything")
+
+
+def test_source_regex_hides_the_same_key_everywhere(tmp_path):
+    """Code health P1: a source-text skip rule hides one key in status, translate work and the editor."""
+    import json
+    from types import SimpleNamespace
+
+    from llm_localizator.catalog import catalog_for
+    from llm_localizator.ops.status import collect, collect_missing
+    from llm_localizator.web.index import MessageIndex
+
+    (tmp_path / "messages" / "en").mkdir(parents=True)
+    (tmp_path / "messages" / "en" / "app.json").write_text(
+        json.dumps({"link": "https://example.com", "title": "Hello"}), encoding="utf-8")
+    cfg = _cfg(tmp_path, '[exclude]\nsource_regex = ["^https?://"]')
+    catalog = catalog_for(cfg)
+    assert next(r for r in collect(cfg, catalog) if r.locale == "de").total == 1
+    assert [k for _ns, k, _r in collect_missing(cfg, catalog)["de"]] == ["title"]
+    st = SimpleNamespace(cfg=cfg, catalog=catalog)
+    assert MessageIndex.build_row(st, ["de"], "app", "link") is None

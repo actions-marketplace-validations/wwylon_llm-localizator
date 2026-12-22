@@ -128,6 +128,11 @@ carrying content we do not model read the existing file and merge into it.
 - **ARB** carries `@key` metadata blocks into the target bundle.
 - **YAML** preserves the file's locale-root convention: a file wrapped in `en:`
   stays wrapped, one that isn't stays flat.
+- **A file that cannot be parsed is never overwritten.** Loading or saving it
+  raises an error naming the file, and the file stays as it was. Fix the file
+  by hand, then run again. `gettext` (`.po`), iOS `.strings` and Java
+  `.properties` are read leniently by design: unreadable lines are skipped, so
+  check `validate` output after editing those by hand.
 
 ## Format-specific traps handled
 

@@ -152,7 +152,7 @@ def run_review(
             (ns, key, source[key], target[key])
             for key in source
             if key in target
-            and not cfg.is_skipped(ns, key)
+            and not cfg.is_skipped(ns, key, source[key] if isinstance(source[key], str) else None)
             and (named is None or (ns, key) in named)
             and _open_for_review(state.entry(locale, ns, key))
             and not already_rejected(ns, key, target[key])

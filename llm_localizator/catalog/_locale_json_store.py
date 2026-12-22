@@ -6,7 +6,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from .io import atomic_write_text, load_json_object
+from .io import atomic_write_text, checked_in_snapshot, file_write_lock, load_json_object
 
 __all__ = ["LocaleJsonStore"]
 
@@ -31,6 +31,13 @@ class LocaleJsonStore:
         return self.dir / f"{locale}.json"
 
     def load(self, locale: str) -> dict:
+        # Inside a read pass (status, validate), check the file once per pass, not once per key.
+        if checked_in_snapshot(self, locale) and locale in self._cache:
+            return self._cache[locale][1]
+        return self._load_checked(locale)
+
+    def _load_checked(self, locale: str) -> dict:
+        """``load`` that always checks the file (saves use it: a merge must never work from a snapshot)."""
         path = self.path_for(locale)
         try:
             mtime = path.stat().st_mtime_ns
@@ -71,8 +78,13 @@ class LocaleJsonStore:
 
     def save(self, locale: str) -> None:
         self.dir.mkdir(parents=True, exist_ok=True)
+        # Merge and write as one step: a peer saving in between would otherwise be overwritten (code health P1).
+        with file_write_lock(self.path_for(locale)):
+            self._save_locked(locale)
+
+    def _save_locked(self, locale: str) -> None:
         path = self.path_for(locale)
-        data = self._merge_external(locale, self.load(locale))
+        data = self._merge_external(locale, self._load_checked(locale))
         text = json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
         last = self._written.get(locale)
         if last is not None and last[1] == text and last[0] >= 0:

@@ -154,7 +154,7 @@ def op_metrics(cfg: ProjectConfig, req: MetricsRequest, *, catalog=None) -> OpRe
     for ns in cfg.namespaces_for(cat):
         total += sum(
             1 for key, value in cat.load(cfg.source_locale, ns).items()
-            if isinstance(value, str) and value.strip() and not cfg.is_skipped(ns, key)
+            if isinstance(value, str) and value.strip() and not cfg.is_skipped(ns, key, value)
         )
     if req.by:
         if req.by not in BY_CHOICES:

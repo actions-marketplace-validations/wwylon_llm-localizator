@@ -41,8 +41,8 @@ def test_dashboard_html_does_not_bake_coverage(tmp_path: Path, make_config) -> N
     assert "/api/overview-stats" in js
     assert "count-kicker" in js
     assert "dash-attention-grid" in js  # Home part 3: "Needs attention" (ADR-165)
-    assert "frozen-badge" in js
-    assert "quality-hist" in js
+    # Locale bars (frozen badge) and the quality histogram left Home with ADR-165 (amended 2026-12-01).
+    assert "frozen-badge" not in js and "quality-hist" not in js
     assert 'id="dash-title"' in html
     assert 'id="review-badge"' in html
     assert 'href="/en/app/operations"' in html  # ADR-108 UI locale prefix

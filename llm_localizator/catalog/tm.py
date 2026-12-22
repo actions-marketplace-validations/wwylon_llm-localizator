@@ -11,8 +11,9 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from ..core.hash import src_hash
-from ..core.quality import TOKEN_RE, strip_screaming_snake, token_overlap
-from .io import append_text_line, atomic_write_text, rewrite_text_locked
+from ..core.quality import TOKEN_RE, strip_screaming_snake
+from .io import append_text_line, checked_in_snapshot, update_text_locked
+from .jsonl import jsonl_lines
 from .provenance import normalize_provider
 from .state import now_iso
 
@@ -34,6 +35,15 @@ DEFAULT_NEAR_LIMIT = 3
 def context_hash(context: str) -> str:
     """Fingerprint of translator context for TM exact keys."""
     return src_hash((context or "").strip())
+
+
+def _jaccard(ta: frozenset[str], tb: frozenset[str]) -> float:
+    """:func:`token_overlap` on token sets already made (same edge cases: both empty is 1, one empty is 0)."""
+    if not ta and not tb:
+        return 1.0
+    if not ta or not tb:
+        return 0.0
+    return len(ta & tb) / len(ta | tb)
 
 
 def edit_similarity(a: str, b: str) -> float:
@@ -148,6 +158,9 @@ class TranslationMemory:
         return self.dir / f"{locale}.jsonl"
 
     def _ensure_index(self, locale: str) -> dict[tuple[str, str], TMEntry]:
+        # Inside a read pass (validate), check the file once per pass, not once per key (code health phase 3).
+        if checked_in_snapshot(self, locale) and locale in self._index:
+            return self._index[locale]
         path = self.path_for(locale)
         try:
             mtime = path.stat().st_mtime_ns if path.exists() else 0
@@ -357,7 +370,7 @@ class TranslationMemory:
                     scored.append((entry, overlap))
         else:
             index = self._ensure_index(locale)
-            _token_sets, postings, empty = self._lexical_index(locale)
+            token_sets, postings, empty = self._lexical_index(locale)
             src_tokens = self._source_tokens(source)
             if min_overlap <= 0:
                 # Full scan only when the caller disables the overlap floor.
@@ -376,10 +389,15 @@ class TranslationMemory:
             for key, entry in candidate_iter:
                 if exclude_exact and key == exact_key:
                     continue
-                overlap = (
-                    edit_similarity(source, entry.source) if metric == "edit"
-                    else token_overlap(source, entry.source)
-                )
+                if metric == "edit":
+                    overlap = edit_similarity(source, entry.source)
+                else:
+                    # Same Jaccard as ``token_overlap``, on the cached token sets: re-tokenizing both texts
+                    # per candidate was 90% of ``near`` time (code health phase 3).
+                    entry_tokens = token_sets.get(key)
+                    if entry_tokens is None:
+                        entry_tokens = self._source_tokens(entry.source)
+                    overlap = _jaccard(src_tokens, entry_tokens)
                 if overlap >= min_overlap:
                     scored.append((entry, overlap))
         scored.sort(key=tm_near_sort_key)
@@ -408,10 +426,7 @@ class TranslationMemory:
         path = self.path_for(locale)
         parsed: list[TMEntry] = []
         if path.exists():
-            for line in path.read_text(encoding="utf-8").splitlines():
-                line = line.strip()
-                if not line:
-                    continue
+            for line in jsonl_lines(path.read_text(encoding="utf-8")):
                 try:
                     raw = json.loads(line)
                 except json.JSONDecodeError:
@@ -511,15 +526,25 @@ class TranslationMemory:
 
     def compact(self, locale: str) -> None:
         """Rewrite locale file keeping the latest entry per exact key."""
-        # Re-read from disk: another process may have appended since this index
-        # was built, and compacting a stale view would silently drop those.
+        # Read, keep-latest and write all happen under the append lock: an entry
+        # appended by another process mid-compaction must not be lost (code health P0).
+        path = self.path_for(locale)
+        if not path.exists():
+            return
+
+        def _keep_latest(text: str) -> str:
+            by_key: dict[tuple[str, str], TMEntry] = {}
+            for line in jsonl_lines(text):
+                try:
+                    entry = TMEntry.from_dict(json.loads(line))
+                except json.JSONDecodeError:
+                    continue
+                if entry is not None:
+                    by_key[(entry.src_hash, entry.context_hash)] = entry
+            lines = [e.to_json() for e in by_key.values()]
+            return "\n".join(lines) + ("\n" if lines else "")
+
+        update_text_locked(path, _keep_latest)
         self._index.pop(locale, None)
         self._index_mtime.pop(locale, None)
-        by_key = self._ensure_index(locale)
-        lines = [e.to_json() for e in by_key.values()]
-        path = self.path_for(locale)
-        if not lines and not path.exists():
-            return
-        self.dir.mkdir(parents=True, exist_ok=True)
-        rewrite_text_locked(path, "\n".join(lines) + ("\n" if lines else ""))
         self._near_cache.pop(locale, None)

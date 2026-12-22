@@ -158,11 +158,16 @@ def op_content_translate(
                 failed += 1
                 break
             hold_id = decision.hold_id
-        backend = provider or provider_for_locale(cfg, cell.locale, report=report)
+        from ..catalog.budget import active_hold
+
+        # Provider choice and spend see this unit's own reservation (code health P0).
+        with active_hold(hold_id):
+            backend = provider or provider_for_locale(cfg, cell.locale, report=report)
         try:
-            text = complete_unit(backend, unit, cell.locale, model=model, domain=domain)
-            if cloud_kind:
-                record_provider_spend(cfg, backend, cell.locale, model=model)
+            with active_hold(hold_id):
+                text = complete_unit(backend, unit, cell.locale, model=model, domain=domain)
+                if cloud_kind:
+                    record_provider_spend(cfg, backend, cell.locale, model=model)
             client.put_translation(unit.id, cell.locale, translation_body(
                 unit, text, provider=kind, model=model,
             ))

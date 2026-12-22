@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextvars
 import json
 import re
 from collections.abc import Callable
@@ -593,7 +594,8 @@ def _prefetch_back_translations(
     total_keys = sum(len(b) for _, b in todo)
     report(f"back-translating {total_keys} key(s) in {len(todo)} request(s), {workers} at a time")
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        futures = {pool.submit(work, batch): (start, batch) for start, batch in todo}
+        # Each job runs in a copy of this context, so the run's budget hold (``budget.active_hold``) is seen.
+        futures = {pool.submit(contextvars.copy_context().run, work, batch): (start, batch) for start, batch in todo}
         for future in as_completed(futures):
             start, batch = futures[future]
             try:
@@ -642,7 +644,7 @@ class BtPrefetcher:
             )
 
         for _, batch in _locale_batches(todo, self.size):
-            future = self._pool.submit(work, batch)
+            future = self._pool.submit(contextvars.copy_context().run, work, batch)  # sees the run's hold
             for idx, item in enumerate(batch):
                 self._index[self._key(item)] = (future, idx)
         self.submitted += len(todo)
@@ -750,7 +752,8 @@ def rescore_items(
 
         _report(f"judging {len(to_judge)} short key(s), {workers} at a time")
         with ThreadPoolExecutor(max_workers=workers) as pool:
-            for item, result in zip(to_judge, pool.map(_try, to_judge)):
+            jobs = [pool.submit(contextvars.copy_context().run, _try, item) for item in to_judge]  # run's hold
+            for item, result in zip(to_judge, (job.result() for job in jobs)):
                 if result is not None:
                     judged[id(item)] = result
     try:

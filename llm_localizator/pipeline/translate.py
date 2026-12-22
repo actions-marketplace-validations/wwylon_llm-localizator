@@ -112,6 +112,19 @@ from .translate_run import (  # noqa: F401
     start_manifest as _start_manifest,
     summary_line as _summary_line,
 )
+from .translate_work import (  # noqa: F401 - moved, kept importable here
+    min_keys_skip_message,
+    word_count,
+    collect_work,
+    missing_keys,
+    _order_locales,
+    _resolve_only_keys,
+    _report_unrecorded,
+    _filter_work,
+    _apply_min_keys_floor,
+    _probe_locale,
+    _report_dry_run,
+)
 
 @dataclass
 class TranslationResult:
@@ -145,170 +158,6 @@ class TranslationResult:
         if self.total and not self.written and not self.score_only:
             return 1
         return 0
-
-
-def min_keys_skip_message(
-    pending: int,
-    min_keys: int,
-    *,
-    force: bool = False,
-    flagged: bool = False,
-    ignore_min_keys: bool = False,
-    locale: str | None = None,
-) -> str | None:
-    """Return a skip reason when backlog is below ``min_keys``, else None.
-
-    Operator-initiated runs pass ``ignore_min_keys=True`` (or ``--force`` /
-    ``--flagged``). The floor only applies to automated sync→translate chains
-    so tiny overnight backlogs do not warm the GPU.
-    """
-    if force or flagged or ignore_min_keys or min_keys <= 0:
-        return None
-    if pending >= min_keys:
-        return None
-    where = f"{locale}: " if locale else ""
-    return f"skip {where}{pending} pending < min_keys {min_keys}"
-
-
-def word_count(text: str) -> int:
-    return len(text.split())
-
-
-
-
-def collect_work(
-    cfg: ProjectConfig,
-    catalog: Catalog,
-    state: StateStore,
-    *,
-    locales: list[str],
-    namespaces: list[str],
-    force: bool = False,
-    only_keys: dict[str, set[str]] | None = None,
-    held: list[WorkItem] | None = None,
-    skip_unrecorded: bool = True,
-    unrecorded: list[WorkItem] | None = None,
-) -> list[WorkItem]:
-    """Everything needing translation, computed up front for honest progress.
-
-    ``human``-tier keys (ADR-52) never enter the list; when ``held`` is given the
-    ones that would otherwise have been work are appended to it.
-
-    A target value that differs from the source but has no state record (a project
-    that already had catalogues before it used this tool) is an existing translation,
-    not a gap. It stays out of a broad run so it is never overwritten; when
-    ``unrecorded`` is given those items are appended to it. ``force``, naming the key
-    (``only_keys``) or ``skip_unrecorded=False`` retranslates them.
-    """
-    from .tiers import TIER_HUMAN, tier_for
-
-    work: list[WorkItem] = []
-    notes = ContextNotes(cfg.context_dir)
-    for ns in namespaces:
-        source = catalog.load(cfg.source_locale, ns)
-        for locale in locales:
-            target = catalog.load(locale, ns)
-            allowed = only_keys.get(locale, set()) if only_keys is not None else None
-            for key, value in source.items():
-                if cfg.is_skipped(ns, key, value if isinstance(value, str) else None) or not isinstance(value, str) or not value.strip():
-                    continue
-                raw_current = target.get(key)
-                current = raw_current if isinstance(raw_current, str) else ""
-                entry = state.entry(locale, ns, key)
-                status = translation_status(
-                    value,
-                    current if raw_current is not None else None,
-                    entry,
-                )
-                item = WorkItem(ns, locale, key, value, current, status)
-                if tier_for(cfg, notes, ns, key) == TIER_HUMAN:
-                    if (
-                        held is not None
-                        and not is_locked(entry)
-                        and not is_verified(entry)
-                        and needs_translation(value, entry, force, **notes.stale_args(ns, key))
-                    ):
-                        held.append(item)
-                    continue
-                if allowed is None and cfg.is_request_only(ns, key):
-                    continue  # ADR-104: only translated when the key is named explicitly
-                if allowed is not None:
-                    if state_key(ns, key) in allowed:
-                        if is_locked(entry):
-                            continue
-                        if not force and is_verified(entry):
-                            continue
-                        work.append(item)
-                    continue
-                if is_locked(entry):
-                    continue
-                if not force and is_verified(entry):
-                    continue
-                if (
-                    skip_unrecorded and not force and entry is None
-                    and current.strip() and current != value
-                ):
-                    if unrecorded is not None:
-                        unrecorded.append(item)
-                    continue
-                if needs_translation(value, entry, force, **notes.stale_args(ns, key)):
-                    work.append(item)
-    return work
-
-
-def missing_keys(
-    cfg: ProjectConfig,
-    catalog: Catalog,
-    *,
-    locales: list[str],
-    namespaces: list[str],
-) -> dict[str, set[str]]:
-    """Per locale, the keys whose target value is absent or empty (``--only-missing``).
-
-    Same shape as ``only_keys``. Keys the source itself leaves empty or the
-    project skips are not gaps.
-    """
-    from ..catalog.state import state_key
-
-    out: dict[str, set[str]] = {}
-    for ns in namespaces:
-        source = catalog.load(cfg.source_locale, ns)
-        for locale in locales:
-            target = catalog.load(locale, ns)
-            for key, value in source.items():
-                if not isinstance(value, str) or not value.strip():
-                    continue
-                if cfg.is_skipped(ns, key, value):
-                    continue
-                current = target.get(key)
-                if not isinstance(current, str) or not current.strip():
-                    out.setdefault(locale, set()).add(state_key(ns, key))
-    return out
-
-
-def _order_locales(cfg: ProjectConfig, locales: list[str]) -> list[str]:
-    """Pivot-safe order; ASAP preferred among ready locales (ADR-47)."""
-    if hasattr(cfg, "order_locales"):
-        return cfg.order_locales(list(locales))
-    ordered: list[str] = []
-    remaining = list(locales)
-    while remaining:
-        progressed = False
-        for locale in list(remaining):
-            reference = cfg.pivot_for(locale)
-            if reference in remaining and reference != locale:
-                continue
-            ordered.append(locale)
-            remaining.remove(locale)
-            progressed = True
-        if not progressed:
-            ordered.extend(remaining)
-            break
-    return ordered
-
-
-
-
 
 
 def run_translation(
@@ -398,7 +247,7 @@ def run_translation(
             cfg, work, force=force, flagged=only_keys is not None,
             ignore_min_keys=ignore_min_keys, report=report,
         )
-    from ..catalog.budget import BudgetStore
+    from ..catalog.budget import BudgetStore, active_hold
 
     decision = _cloud_gate(cfg, targets, work, named_keys, batch_size, dry_run)
     if decision.message:
@@ -406,6 +255,9 @@ def run_translation(
     if decision.refuse:
         return TranslationResult(total=len(work), dry_run=dry_run, aborted=True)
     hold_id = decision.hold_id
+    # Budget checks and spend inside this run see the run's own reservation (code health P0).
+    hold_scope = active_hold(hold_id)
+    hold_scope.__enter__()
     try:
         if not work and not pending_bt:
             if skipped_floor and not dry_run:
@@ -449,109 +301,15 @@ def run_translation(
                 n_samples=n_samples, batch_size=batch_size, force=force, trigger=trigger,
                 pre_translate=pre_translate, report=report, _provider_for=_provider_for,
                 probe=probe, only_keys=only_keys, defer_scoring=defer_scoring,
-                pending_bt_resume=pending_bt, named_keys=named_keys,
+                pending_bt_resume=pending_bt, named_keys=named_keys, hold_id=hold_id,
             )
     finally:
+        hold_scope.__exit__(None, None, None)
         if hold_id:
             BudgetStore(cfg.budget_root()).release(hold_id)
 
 
 # ---- run_translation helpers ------------------------------------------------
-
-
-def _resolve_only_keys(
-    cfg: ProjectConfig,
-    catalog: Catalog,
-    targets: list[str],
-    ns_list: list[str],
-    only_keys: dict[str, set[str]] | None,
-    *,
-    named_keys: list[str] | None,
-    only_missing: bool,
-) -> dict[str, set[str]] | None:
-    """Narrow the run to named keys and/or keys missing from the catalogue."""
-    if named_keys:
-        from ..catalog.state import split_operator_key, state_key
-
-        resolved = {
-            state_key(*split_operator_key(raw, set(ns_list)))
-            for raw in named_keys
-        }
-        only_keys = {loc: set(resolved) for loc in targets}
-    if only_missing:
-        gaps = missing_keys(cfg, catalog, locales=targets, namespaces=ns_list)
-        if only_keys is None:
-            only_keys = gaps
-        else:
-            only_keys = {
-                loc: keys & gaps.get(loc, set()) for loc, keys in only_keys.items()
-            }
-    return only_keys
-
-
-def _report_unrecorded(unrecorded: list[WorkItem], report: Reporter) -> None:
-    if not unrecorded:
-        return
-    counts: dict[str, int] = {}
-    for item in unrecorded:
-        counts[item.locale] = counts.get(item.locale, 0) + 1
-    report(
-        "left as is: "
-        + ", ".join(f"{loc} {n}" for loc, n in sorted(counts.items()))
-        + " existing translation(s) with no state record; "
-        "run `adopt` to record them, or --force / --keys to retranslate"
-    )
-
-
-def _filter_work(
-    cfg: ProjectConfig, work: list[WorkItem], *, icu_only: bool, plain_only: bool,
-    report: Reporter,
-) -> list[WorkItem]:
-    """Drop sources with syntax errors; apply the ICU / plain residual lane."""
-    spec = get_standard(getattr(cfg, "catalog_standard", None))
-    kept: list[WorkItem] = []
-    for item in work:
-        err = spec.syntax_error(item.source)
-        if err:
-            report(f"    SKIP {item.namespace}.{item.key}: {err}")
-            continue
-        kept.append(item)
-    if not (icu_only or plain_only):
-        return kept
-    if not uses_icu(getattr(cfg, "catalog_standard", None)):
-        return kept
-    lane_items = [
-        item for item in kept
-        if bool(needs_icu_decomposition(item.source)) == bool(icu_only)
-    ]
-    lane = "icu-only" if icu_only else "plain-only"
-    report(f"    residual lane={lane}: {len(lane_items)} key(s)")
-    return lane_items
-
-
-def _apply_min_keys_floor(
-    cfg: ProjectConfig, work: list[WorkItem], *, force: bool, flagged: bool,
-    ignore_min_keys: bool, report: Reporter,
-) -> tuple[list[WorkItem], bool]:
-    """Skip locales with fewer pending keys than ``translate_min_keys``."""
-    min_keys = int(getattr(cfg, "translate_min_keys", 50) or 0)
-    by_locale: dict[str, list[WorkItem]] = {}
-    for item in work:
-        by_locale.setdefault(item.locale, []).append(item)
-    kept: list[WorkItem] = []
-    skipped = False
-    for loc, items in by_locale.items():
-        skip_msg = min_keys_skip_message(
-            len(items), min_keys,
-            force=force, flagged=flagged,
-            ignore_min_keys=ignore_min_keys, locale=loc,
-        )
-        if skip_msg:
-            report(skip_msg)
-            skipped = True
-            continue
-        kept.extend(items)
-    return kept, skipped
 
 
 def _cloud_gate(cfg, targets, work, named_keys, batch_size, dry_run):
@@ -567,30 +325,6 @@ def _cloud_gate(cfg, targets, work, named_keys, batch_size, dry_run):
         batch_size=batch_size,
         take_hold=not dry_run,
     )
-
-
-def _probe_locale(targets, work, pending_bt) -> str:
-    if targets:
-        return targets[0]
-    if work:
-        return work[0].locale
-    if pending_bt:
-        return pending_bt[0].locale
-    return ""
-
-
-def _report_dry_run(work: list[WorkItem], pending_bt: list, report: Reporter) -> None:
-    for message in dry_run_messages(
-        work,
-        label_of=lambda item: (
-            f"{item.namespace}.{item.key} -> {item.locale}"
-            f" [{item.status}] current={item.current!r}"
-        ),
-    ):
-        report(message)
-    if pending_bt:
-        report(f"Would also deferred-score {len(pending_bt)} key(s).")
-    report(f"(100%) Dry run complete. Would translate {len(work)} key(s).")
 
 
 class _ProviderResolver:
@@ -655,6 +389,7 @@ class _Run:
     examples_by_locale: Any = None
     batch_size: int = 10
     named_keys: Any = None
+    hold_id: str | None = None  # this run's budget reservation (per-batch checks exclude it)
     llm_score: bool = True
     provider_for: Any = None
 
@@ -712,7 +447,7 @@ def _coherence_for_locale(st: _Run, ns_list, locale: str):
             tgt_map = dict(catalog.load(locale, ns))  # own copy: mutated in place later
             st.target_cache[(locale, ns)] = tgt_map
         for k, en in src_map.items():
-            if cfg.is_skipped(ns, k) or k not in tgt_map:
+            if cfg.is_skipped(ns, k, en if isinstance(en, str) else None) or k not in tgt_map:
                 continue
             if isinstance(en, str) and isinstance(tgt_map[k], str):
                 rows.append((ns, k, en, tgt_map[k]))
@@ -745,9 +480,6 @@ def _note_flush_skips(st: _Run, flushed) -> None:
         # Counted as written when queued; roll back the counter.
         if st.result.written > 0:
             st.result.written -= 1
-
-
-
 
 
 def _finish_run(
@@ -834,7 +566,6 @@ def _finish_run(
         pass
 
 
-
 def _run_translation_locked(
     *,
     cfg,
@@ -864,6 +595,7 @@ def _run_translation_locked(
     defer_scoring=False,
     pending_bt_resume=None,
     named_keys=None,
+    hold_id=None,
 ) -> TranslationResult:
     # One model for the whole job. Mid-run swaps leave keep-alive residue and
     # time out the next load on a 6 GB card (wave-2 dogfood failure).
@@ -934,7 +666,7 @@ def _run_translation_locked(
         phase_a_written=phase_a_written,
         max_consec=int(getattr(cfg, "translate_max_consecutive_rejects", 10) or 0),
         ns_list=ns_list, examples_by_locale=examples_by_locale, batch_size=batch_size,
-        named_keys=named_keys, llm_score=llm_score, provider_for=_provider_for,
+        named_keys=named_keys, hold_id=hold_id, llm_score=llm_score, provider_for=_provider_for,
     )
     overlap = _BtOverlap(st, multi_group=len(groups) > 1)
 
@@ -1071,6 +803,7 @@ def _process_batch(st: _Run, lc: _Loc, ctx: _GroupCtx, batch: list[WorkItem]) ->
             batch_size=1,
             enforce_keys=False,
             take_hold=False,  # run-level hold already covers the ceiling
+            own_hold=st.hold_id,  # ...so do not count it a second time against this batch
         )
         if batch_decision.refuse:
             report(batch_decision.message)

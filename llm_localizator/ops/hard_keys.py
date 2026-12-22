@@ -40,7 +40,7 @@ def collect_hard_keys(
     for ns in namespaces:
         source = catalog.load(cfg.source_locale, ns)
         for key, en in source.items():
-            if cfg.is_skipped(ns, key) or not isinstance(en, str) or not en.strip():
+            if not isinstance(en, str) or cfg.is_skipped(ns, key, en) or not en.strip():
                 continue
             sk = state_key(ns, key)
             by_locale: dict[str, float] = {}

@@ -93,7 +93,7 @@ def op_glossary_propose(
     sources: list[tuple[str, str, str]] = []
     for namespace in namespaces:
         for key, text in catalog.load(cfg.source_locale, namespace).items():
-            if cfg.is_skipped(namespace, key) or not isinstance(text, str) or not text.strip():
+            if not isinstance(text, str) or not text.strip() or cfg.is_skipped(namespace, key, text):
                 continue
             sources.append((namespace, key, text))
             words = [word.casefold() for word in _WORD.findall(text)]

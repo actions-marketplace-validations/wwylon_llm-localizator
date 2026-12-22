@@ -397,8 +397,12 @@ cs           0.0%       0       0     3086  never translated; namespace file(s) 
 pl: 34 key(s) need translation
   [stale] auth.welcomeBack
   [missing] clubs.newMember
+  [unrecorded] clubs.oldBanner
   ...
 ```
+
+`missing` means no translation in the file (run `translate`). `unrecorded` means a translation is in the file but
+the engine has no record of it, usually a hand or agent edit (run `adopt` to record it; `translate` leaves it).
 
 ---
 
