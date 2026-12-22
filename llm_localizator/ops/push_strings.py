@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
+
 from ..catalog import build_catalog, needs_translation, state_key
 from ..catalog.mutation_lock import project_mutation_lock
 from ..catalog.state import StateStore
@@ -44,6 +46,13 @@ def op_push_strings(cfg: ProjectConfig, req: PushStringsRequest) -> OpResult:
             ok=False, exit_code=64, command="push-strings",
             summary="namespace is required",
         )
+    # Read, change and save under one lock: a key another person added or removed meanwhile stays as they left it
+    # (code health O4).
+    with nullcontext() if req.dry_run else project_mutation_lock(cfg):
+        return _push_locked(cfg, req, catalog, namespace)
+
+
+def _push_locked(cfg: ProjectConfig, req: PushStringsRequest, catalog, namespace: str) -> OpResult:
     source = dict(catalog.load(cfg.source_locale, namespace))
     added = 0
     updated = 0
@@ -101,13 +110,11 @@ def op_push_strings(cfg: ProjectConfig, req: PushStringsRequest) -> OpResult:
             },
         )
 
-    with project_mutation_lock(cfg):
-        catalog.save(cfg.source_locale, namespace, source)
+    catalog.save(cfg.source_locale, namespace, source)
     if source_changes:
         from ..catalog.source_history import SourceHistory
 
-        with project_mutation_lock(cfg):
-            SourceHistory(cfg.state_root()).record_changes(source_changes)
+        SourceHistory(cfg.state_root()).record_changes(source_changes)
 
     return OpResult(
         ok=True,

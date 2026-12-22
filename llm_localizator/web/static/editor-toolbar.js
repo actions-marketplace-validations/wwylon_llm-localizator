@@ -317,6 +317,7 @@
         return;
       }
       state.locale = next;
+      state.selected = {};  // the ticks were for texts of the other language (code health D3)
       state.offset = 0;
       state.row = null;
       render();

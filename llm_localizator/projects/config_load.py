@@ -6,6 +6,7 @@ Public entry point remains ``projects.config.load_config``.
 
 from __future__ import annotations
 
+import math
 import re
 import tomllib
 import warnings
@@ -134,7 +135,7 @@ def _parse_git_host(raw: object, path: Path) -> dict:
         raise ConfigError(f"{path}: [git_host] must be a table")
     _reject_unknown("git_host", raw, {"enabled", "kind", "remote", "base", "branch_prefix"}, path)
     out = dict(base)
-    out["enabled"] = bool(raw.get("enabled"))
+    out["enabled"] = _bool("enabled", raw.get("enabled"), False, path, "git_host")
     for name in ("kind", "remote", "base", "branch_prefix"):
         if name in raw:
             value = str(raw[name]).strip()
@@ -153,7 +154,8 @@ def _parse_org(raw: object, path: Path) -> dict:
     if not isinstance(raw, dict):
         raise ConfigError(f"{path}: [org] must be a table")
     _reject_unknown("org", raw, {"use", "contribute"}, path)
-    use, contribute = bool(raw.get("use")), bool(raw.get("contribute"))
+    use = _bool("use", raw.get("use"), False, path, "org")
+    contribute = _bool("contribute", raw.get("contribute"), False, path, "org")
     if contribute and not use:
         raise ConfigError(f"{path}: [org] contribute needs use = true")
     return {"use": use, "contribute": contribute}
@@ -237,6 +239,32 @@ def _bool(label: str, raw: object, default: bool, path: Path, section: str) -> b
     if not isinstance(raw, bool):
         raise ConfigError(f"{path}: [{section}] {label} must be true or false, not {raw!r}")
     return raw
+
+
+def _number(label: str, raw: object, path: Path, section: str) -> float:
+    """A finite TOML number; a quoted number is accepted, as before."""
+    try:
+        if isinstance(raw, bool) or not isinstance(raw, (int, float, str)):
+            raise ValueError
+        value = float(raw)
+        if not math.isfinite(value):
+            raise ValueError
+    except ValueError:
+        raise ConfigError(f"{path}: [{section}] {label} must be a number, not {raw!r}") from None
+    return value
+
+
+def _float(label: str, raw: object, default: float, path: Path, section: str) -> float:
+    return default if raw is None else _number(label, raw, path, section)
+
+
+def _int(label: str, raw: object, default: int, path: Path, section: str) -> int:
+    if raw is None:
+        return default
+    value = _number(label, raw, path, section)
+    if value != int(value):
+        raise ConfigError(f"{path}: [{section}] {label} must be a whole number, not {raw!r}")
+    return int(value)
 
 
 def _string_models(raw: object, path: Path) -> dict[str, str]:
@@ -534,7 +562,8 @@ def _parse_roles(locales: dict, path: Path) -> dict[str, LocaleRole]:
                 str(role_table["secondary"]) if role_table.get("secondary") else None
             ),
             judge=(str(role_table["judge"]) if role_table.get("judge") else None),
-            prefer_secondary=bool(role_table.get("prefer_secondary", False)),
+            prefer_secondary=_bool(
+                "prefer_secondary", role_table.get("prefer_secondary"), False, path, f"locales.roles.{loc}"),
         )
     return parsed_roles
 
@@ -574,7 +603,7 @@ def _parse_policy_sections(raw: dict, web: dict, path: Path) -> dict:
     _reject_unknown(
         "review", review_cfg, {"escalate_after_days", "sample_percent", "require_approval_for"}, path,
     )
-    sample_percent = int(review_cfg.get("sample_percent", 100))
+    sample_percent = _int("sample_percent", review_cfg.get("sample_percent"), 100, path, "review")
     if not 0 <= sample_percent <= 100:
         raise ConfigError(f"{path}: [review] sample_percent must be between 0 and 100")
     apply_cfg = raw.get("apply", {})
@@ -617,7 +646,7 @@ def _parse_policy_sections(raw: dict, web: dict, path: Path) -> dict:
         "notify_webhook": notify_webhook,
         "notify_format": notify_format,
         "ownership": {str(k): str(v) for k, v in ownership.items()},
-        "review_escalate_after_days": max(0, int(review_cfg.get("escalate_after_days", 0))),
+        "review_escalate_after_days": max(0, _int("escalate_after_days", review_cfg.get("escalate_after_days"), 0, path, "review")),
         "review_sample_percent": sample_percent,
         "review_require_approval_for": _approval_statuses(path, review_cfg),
         "apply_mode": apply_mode,
@@ -626,9 +655,9 @@ def _parse_policy_sections(raw: dict, web: dict, path: Path) -> dict:
         "places": places,
         "places_default": places_default,
         "target_branch": str(policy.get("target_branch", "l10n/auto")).strip() or "l10n/auto",
-        "allow_cloud": bool(privacy.get("allow_cloud", False)),
-        "local_only": bool(privacy.get("local_only", False)),
-        "tasks_only": bool(tasks_cfg.get("contribute_in_tasks_only", False)),
+        "allow_cloud": _bool("allow_cloud", privacy.get("allow_cloud"), False, path, "privacy"),
+        "local_only": _bool("local_only", privacy.get("local_only"), False, path, "privacy"),
+        "tasks_only": _bool("contribute_in_tasks_only", tasks_cfg.get("contribute_in_tasks_only"), False, path, "tasks"),
         "delivery_require": delivery_require,
     }
 
@@ -660,7 +689,7 @@ def _parse_permissions(permissions_raw: object, path: Path) -> dict[str, list[bo
                 raise ConfigError(
                     f"{path}: [permissions].{op_name} must be an array of 4 booleans"
                 )
-            permission_matrix[str(op_name)] = [bool(x) for x in flags]
+            permission_matrix[str(op_name)] = [_bool(str(op_name), x, False, path, "permissions") for x in flags]
     return permission_matrix
 
 
@@ -736,40 +765,41 @@ def _scan_surfaces(raw: object, path: Path) -> dict[str, dict]:
 def _quality_translate_kwargs(quality: dict, translate: dict, path: Path) -> dict:
     """``[quality]`` and ``[translate]`` as ProjectConfig keyword arguments."""
     return {
-        "quality_threshold": float(quality.get("threshold", 0.55)),
+        "quality_threshold": _float("threshold", quality.get("threshold"), 0.55, path, "quality"),
         "quality_thresholds": _locale_thresholds(quality.get("thresholds"), path),
         "quality_tiers": _content_tiers(quality.get("tiers"), path),
-        "band_approve": float(quality.get("band_approve", 0.95)),
-        "band_flag": float(quality.get("band_flag", 0.90)),
-        "band_retranslate": float(quality.get("band_retranslate", 0.80)),
-        "write_floor": (float(quality["write_floor"]) if quality.get("write_floor") is not None else None),
-        "judge_risky": bool(quality.get("judge_risky", True)),
+        "band_approve": _float("band_approve", quality.get("band_approve"), 0.95, path, "quality"),
+        "band_flag": _float("band_flag", quality.get("band_flag"), 0.90, path, "quality"),
+        "band_retranslate": _float("band_retranslate", quality.get("band_retranslate"), 0.80, path, "quality"),
+        "write_floor": (_float("write_floor", quality["write_floor"], 0.0, path, "quality") if quality.get("write_floor") is not None else None),
+        "judge_risky": _bool("judge_risky", quality.get("judge_risky"), True, path, "quality"),
         "improve_model": quality.get("improve_model"),
         "score_model": quality.get("score_model"),
         "score_provider": (str(quality["score_provider"]).strip() or None) if quality.get("score_provider") else None,
         "judge_model": quality.get("judge_model"),
         "defer_scoring": (
-            bool(quality["defer_scoring"]) if quality.get("defer_scoring") is not None else None
+            _bool("defer_scoring", quality["defer_scoring"], False, path, "quality") if quality.get("defer_scoring") is not None else None
         ),
-        "bt_batch_size": max(1, int(quality.get("bt_batch_size", 5))),
-        "bt_cloud_batch_size": max(0, int(quality.get("bt_cloud_batch_size", 0))),
-        "bt_workers": max(1, int(quality.get("bt_workers", 4))),
+        "bt_batch_size": max(1, _int("bt_batch_size", quality.get("bt_batch_size"), 5, path, "quality")),
+        "bt_cloud_batch_size": max(0, _int("bt_cloud_batch_size", quality.get("bt_cloud_batch_size"), 0, path, "quality")),
+        "bt_workers": max(1, _int("bt_workers", quality.get("bt_workers"), 4, path, "quality")),
         "vision_model": quality.get("vision_model"),
-        "improve_limit": int(quality.get("improve_limit", 50)),
-        "improve_skip_rejected": bool(quality.get("improve_skip_rejected", True)),
-        "improve_reject_cooldown_hours": max(0, int(quality.get("improve_reject_cooldown_hours", 168))),
-        "translate_batch_size": int(translate.get("batch_size", 10)),
-        "translate_cloud_batch_size": max(1, int(translate.get("cloud_batch_size", 50))),
-        "translate_short_batch": bool(translate.get("short_batch", False)),
-        "history_compact_every": max(1, int(translate.get("history_compact_every", 10))),
-        "translate_enabled": bool(translate.get("enabled", True)),
-        "translate_min_keys": max(0, int(translate.get("min_keys", 50))),
-        "translate_soft_retry": bool(translate.get("soft_retry", True)),
+        "improve_limit": _int("improve_limit", quality.get("improve_limit"), 50, path, "quality"),
+        "improve_skip_rejected": _bool("improve_skip_rejected", quality.get("improve_skip_rejected"), True, path, "quality"),
+        "improve_reject_cooldown_hours": max(0, _int("improve_reject_cooldown_hours", quality.get("improve_reject_cooldown_hours"), 168, path, "quality")),
+        "translate_batch_size": _int("batch_size", translate.get("batch_size"), 10, path, "translate"),
+        "translate_cloud_batch_size": max(1, _int("cloud_batch_size", translate.get("cloud_batch_size"), 50, path, "translate")),
+        "translate_short_batch": _bool("short_batch", translate.get("short_batch"), False, path, "translate"),
+        "history_compact_every": max(1, _int("history_compact_every", translate.get("history_compact_every"), 10, path, "translate")),
+        "translate_enabled": _bool("enabled", translate.get("enabled"), True, path, "translate"),
+        "translate_min_keys": max(0, _int("min_keys", translate.get("min_keys"), 50, path, "translate")),
+        "translate_soft_retry": _bool("soft_retry", translate.get("soft_retry"), True, path, "translate"),
         "translate_approach": _approach(translate, path),
-        "translate_max_consecutive_rejects": max(0, int(translate.get("max_consecutive_rejects", 10))),
-        "multi_sample": max(1, int(quality.get("multi_sample", 1))),
+        "translate_max_consecutive_rejects": max(0, _int("max_consecutive_rejects", translate.get("max_consecutive_rejects"), 10, path, "translate")),
+        "multi_sample": max(1, _int("multi_sample", quality.get("multi_sample"), 1, path, "quality")),
         "improve_multi_sample": (
-            max(1, int(quality["improve_multi_sample"])) if quality.get("improve_multi_sample") is not None else None
+            max(1, _int("improve_multi_sample", quality["improve_multi_sample"], 1, path, "quality"))
+            if quality.get("improve_multi_sample") is not None else None
         ),
     }
 
@@ -863,7 +893,12 @@ def load_config(path: str | Path, *, engine_override: str | None = None) -> Proj
     else:
         from .registry import registry_home
 
-        data_base = registry_home() / "data" / project_name
+        data_root = registry_home() / "data"
+        data_base = data_root / project_name
+        inside, parent = data_base.resolve(), data_root.resolve()
+        if inside == parent or not inside.is_relative_to(parent):
+            # The name is a folder below the data home; "../../x" left it (code health B12).
+            raise ConfigError(f"{path}: [project] name {project_name!r} cannot be used as a folder name")
 
     # Engine sidecars (ADR-112). Product paths below still use ``root``.
     engine_scan_default = ".usage" if data_home == "engine" else None
@@ -878,11 +913,11 @@ def load_config(path: str | Path, *, engine_override: str | None = None) -> Proj
         catalog_standard=str(catalog.get("standard") or "icu"),
         catalog_path=catalog.get("path", "messages/{locale}/{namespace}.json"),
         namespaces=catalog.get("namespaces", "*"),
-        skip_keys=set(catalog.get("skip_keys", [])),
+        skip_keys=set(_string_list("skip_keys", catalog.get("skip_keys"), path, "catalog")),
         exclude_keys=exclude_keys,
         severity_overrides=severity_overrides,
         exclude_source=exclude_source,
-        skip_namespaces=set(catalog.get("skip_namespaces", [])),
+        skip_namespaces=set(_string_list("skip_namespaces", catalog.get("skip_namespaces"), path, "catalog")),
         source_branch=str(catalog.get("source_branch", "main")),
         targets=targets,
         frozen=frozen,
@@ -950,28 +985,29 @@ def load_config(path: str | Path, *, engine_override: str | None = None) -> Proj
         collections=parsed_collections,
         **_quality_translate_kwargs(quality, translate, path),
         high_risk_patterns=high_risk_patterns,
-        tm_semantic=bool(prompt.get("tm_semantic", quality.get("tm_semantic", False))),
-        ui_context=bool(prompt.get("ui_context", False)),
-        catalogue_semantic=bool(
-            prompt.get("catalogue_semantic", quality.get("catalogue_semantic", False)),
+        tm_semantic=_bool("tm_semantic", prompt.get("tm_semantic", quality.get("tm_semantic")), False, path, "prompt"),
+        ui_context=_bool("ui_context", prompt.get("ui_context"), False, path, "prompt"),
+        catalogue_semantic=_bool(
+            "catalogue_semantic", prompt.get("catalogue_semantic", quality.get("catalogue_semantic")), False,
+            path, "prompt",
         ),
         visual_findings_path=_as_path(root, visual.get("findings_path")),
-        length_sensitive=list(
-            locales.get("length_sensitive", quality.get("length_sensitive", ["de"]))
+        length_sensitive=_string_list(
+            "length_sensitive", locales.get("length_sensitive", quality.get("length_sensitive", ["de"])), path,
         ),
-        budget_monthly_usd=float(budget.get("monthly_usd", 0.0)),
-        budget_run_usd=max(0.0, float(budget.get("run_usd", 0.0))),
+        budget_monthly_usd=_float("monthly_usd", budget.get("monthly_usd"), 0.0, path, "budget"),
+        budget_run_usd=max(0.0, _float("run_usd", budget.get("run_usd"), 0.0, path, "budget")),
         budget_mode=budget_mode,
         budget_output_expansion=output_expansion,
         budget_thinking_tokens=thinking_tokens,
         budget_rates={str(k): dict(v) for k, v in dict(rate_rows).items()},
-        budget_cloud_batch=bool(budget.get("cloud_batch", True)),
-        gather_auto_stub=bool(gather.get("auto_stub", False)),
-        overlay_edit=bool(web.get("overlay_edit", False)),
+        budget_cloud_batch=_bool("cloud_batch", budget.get("cloud_batch"), True, path, "budget"),
+        gather_auto_stub=_bool("auto_stub", gather.get("auto_stub"), False, path, "gather"),
+        overlay_edit=_bool("overlay_edit", web.get("overlay_edit"), False, path, "web"),
         qa_locales=_qa_locales(web, path),
         docs_url=str(web.get("docs_url", "") or "").rstrip("/"),
-        web_profile=bool(web.get("profile", False)),
-        web_accounts=bool(web.get("accounts", False)),
+        web_profile=_bool("profile", web.get("profile"), False, path, "web"),
+        web_accounts=_bool("accounts", web.get("accounts"), False, path, "web"),
         web_runtime_path=str(web.get("runtime_path", "") or "").strip(),
         web_refresh_command=str(web.get("refresh_command", "") or "").strip(),
         qa=parse_qa(raw.get("qa"), path, project=project_name,

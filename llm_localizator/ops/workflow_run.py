@@ -216,6 +216,9 @@ class _Run:
         self.stats: Counter = Counter(rec.get("stats") or {})
         self.counts: dict[str, int] = dict(rec.get("counts") or {})
         self.use_queue = bool(rec.get("useQueue"))
+        # Saved with the run: `if findings` after a queued step runs in another process (code health O11).
+        found = rec.get("findingKeys")
+        self._finding_keys = {tuple(row) for row in found} if isinstance(found, list) else None
         self._catalog = None
         self._scores = None
         self._state = None
@@ -453,7 +456,7 @@ class _Run:
                 continue
             finding_n = 0.0
             if block["field"] == "findings":
-                bad = getattr(self, "_finding_keys", None)
+                bad = self._finding_keys
                 if bad is None:
                     self.stats["skipped_unscored"] += 1
                     continue
@@ -570,6 +573,7 @@ class _Run:
                 continue
             bad.add((str(loc), str(ns or ""), str(key)))
         self._finding_keys = bad
+        self.rec["findingKeys"] = sorted(list(row) for row in bad)
         findings = len(bad)
         self.stats["validated"] += len(keys)
         self.log(f"validate: {res.summary}")

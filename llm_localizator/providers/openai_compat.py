@@ -163,7 +163,9 @@ class OpenAICompatibleProvider(Provider):
         """
         if not requests:
             return []
-        if self.kind != "openai" or len(requests) == 1:
+        # The batch addresses below are OpenAI's own: a custom address must not see its texts sent there
+        # (code health B5).
+        if self.kind != "openai" or self.url != OPENAI_URL or len(requests) == 1:
             return [self.complete(r) for r in requests]
         if not self.api_key:
             raise ProviderError(

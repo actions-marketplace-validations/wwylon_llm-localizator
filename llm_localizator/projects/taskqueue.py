@@ -314,8 +314,8 @@ _OVERRIDABLE: dict[str, tuple[str, ...]] = {
     "rescore": ("--locales", "--namespace", "--model", "--engine", "--dry-run"),
     "bakeoff": ("--locales", "--models", "--limit", "--corpus", "--family", "--matrix", "--force-cells",
                 "--dry-run"),
-    "documents": ("--locales", "--model", "--engine", "--dry-run", "--doc-dir"),
-    "review": ("--locales", "--namespace", "--model", "--engine", "--dry-run", "--keys"),
+    "documents": ("--locales", "--model", "--engine", "--dry-run", "--doc-dir", "--doc"),
+    "review": ("--locales", "--namespace", "--model", "--engine", "--dry-run", "--keys", "--batch-size"),
 }
 _PRIORITY = {"sync": 30, "improve": 20}
 _PLAIN_YAML = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_./-]*$")
@@ -364,8 +364,13 @@ def generate_blueprint(
     cloud = job_runs_on_cloud(cfg, job, locale)
     llm_job = job != "sync"
     gpu_job = llm_job and not cloud
-    pin = _pinned_model(cfg, job, locale) if gpu_job else ""
+    # A one-run --model is what loads, so the reservation and health check follow it (code health C15).
+    asked = str((extra_args or {}).get("--model") or "").strip()
+    pin = (asked or _pinned_model(cfg, job, locale)) if gpu_job else ""
     models = _job_models(cfg, job, pin) if gpu_job else set()
+    if gpu_job and asked and asked not in {**MODEL_VRAM_GIB, **(vram_overrides or {})}:
+        # A one-run model nobody measured: reserve what the project's own model needs instead of refusing.
+        models = _job_models(cfg, job, _pinned_model(cfg, job, locale))
     vram = derive_vram(models, vram_overrides) if gpu_job else 0.0
     locales, desc_locales = _blueprint_locales(cfg, job, locale)
 
@@ -916,10 +921,12 @@ def task_state(task_ids, *, runner=None) -> str:
     ))
     try:
         proc = run([*_tq_command(), "wait", *ids, "--timeout", "1"])
-    except (subprocess.TimeoutExpired, TaskqueueNotFound):
+    except (OSError, subprocess.TimeoutExpired, TaskqueueNotFound):
         return "pending"
     if proc.returncode == 0:
         return "done"
-    if proc.returncode == 2:
-        return "pending"
-    return "failed"
+    if proc.returncode in (1, 3):
+        return "failed"
+    # 2 is the timeout. Any other code says nothing about the task (a crashed or changed tq): callers delete a
+    # settled job, so treat it as unsettled (code health C15).
+    return "pending"

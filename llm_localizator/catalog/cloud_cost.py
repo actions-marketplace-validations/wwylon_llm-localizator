@@ -20,9 +20,14 @@ from .pricing import (
 
 CLOUD_KINDS = frozenset({"anthropic", "deepl", "openai", "deepseek", "openai_compat"})
 
+#: The default address; for a cloud kind it means "not set".
+_OLLAMA_DEFAULTS = frozenset({"http://localhost:11434", "http://127.0.0.1:11434"})
+
 __all__ = [
     "CLOUD_KINDS",
     "CloudDecision",
+    "budgeted_cloud_kind",
+    "is_paid_cloud",
     "paying_cloud_kind",
     "resolve_translation_model",
     "preamble_chars",
@@ -64,19 +69,34 @@ class CloudDecision:
         }
 
 
-def paying_cloud_kind(cfg, locale: str) -> str | None:
-    """Kind that will actually be called, or None when the run stays local."""
+def is_paid_cloud(provider_cfg) -> bool:
+    """A cloud kind at a real cloud address. ``kind = "openai"`` on localhost (LM Studio) costs nothing."""
+    from ..projects.config_load_validate import _is_loopback_url
+
+    kind = (getattr(provider_cfg, "kind", "") or "ollama").strip().lower()
+    url = (getattr(provider_cfg, "url", "") or "").strip().rstrip("/")
+    custom = kind in {"openai", "deepseek", "openai_compat"} and url not in _OLLAMA_DEFAULTS
+    return kind in CLOUD_KINDS and not (custom and url and _is_loopback_url(url))
+
+
+def budgeted_cloud_kind(cfg, locale: str) -> str | None:
+    """The locale's cloud kind when cloud and a budget are configured, whether or not money is left."""
     kind = (cfg.provider_kind_for(locale) or "").strip().lower()
     if kind not in CLOUD_KINDS:
         return None
     if not getattr(cfg, "allow_cloud", False):
         return None
     cap = float(getattr(cfg, "budget_monthly_usd", 0) or 0)
-    if cap <= 0:
+    return kind if cap > 0 else None
+
+
+def paying_cloud_kind(cfg, locale: str) -> str | None:
+    """Kind that a run started now will call, or None when it stays local (also when the budget is used up)."""
+    kind = budgeted_cloud_kind(cfg, locale)
+    if kind is None:
         return None
-    if BudgetStore(cfg.budget_root()).remaining(cap) <= 0:
-        return None
-    return kind
+    cap = float(getattr(cfg, "budget_monthly_usd", 0) or 0)
+    return kind if BudgetStore(cfg.budget_root()).remaining(cap) > 0 else None
 
 
 def resolve_translation_model(cfg, locale: str, kind: str) -> str:
@@ -182,15 +202,21 @@ def cloud_run_decision(
     enforce_keys: bool = True,
     take_hold: bool = True,
     own_hold: str | None = None,
+    started: bool = False,
 ) -> CloudDecision:
-    """Pre-flight for one translate run.
+    """Pre-flight for one translate run, or (``started``) the check before one more batch of a running one.
+
+    A used-up budget means "stay local" before a run. In a started cloud run, or when the project provider is a
+    cloud too, there is nothing local to stay on, so it refuses (code health B1, B2; owner decision 2026-12-22).
 
     ``on_request`` without ``named_keys`` refuses before any price check.
     ``dynamic`` may send every due string whose ceiling fits the remaining budget.
     When allowing a paying run with ``take_hold``, reserves ``max_usd`` so a
     concurrent process cannot spend the same remainder (caller must release).
     """
-    paying = [loc for loc in locales if paying_cloud_kind(cfg, loc)]
+    no_local = started or is_paid_cloud(cfg.provider)
+    cloud_kind = budgeted_cloud_kind if no_local else paying_cloud_kind
+    paying = [loc for loc in locales if cloud_kind(cfg, loc)]
     if not paying:
         return CloudDecision(refuse=False, message="")
 
@@ -202,7 +228,7 @@ def cloud_run_decision(
                 "cloud mode is on_request: pass --keys namespace.key "
                 'or set [budget] mode = "dynamic"'
             ),
-            provider=paying_cloud_kind(cfg, paying[0]) or "",
+            provider=cloud_kind(cfg, paying[0]) or "",
         )
 
     store = BudgetStore(cfg.budget_root())

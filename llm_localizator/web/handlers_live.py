@@ -236,6 +236,12 @@ class LiveRoutesMixin:
 
     def _post_live_save_source(self, url, body, st, actor, project):
         """Fix a source-language text in place. Its translations then show as outdated (stale) for review."""
+        from .auth import locale_allowed
+
+        src = st.cfg.source_locale
+        if not locale_allowed(actor, src):
+            # Owner decision 2026-12-22: the source text needs access to the source language (code health B10).
+            return self._send({"ok": False, "error": f"locale {src} is not allowed for this user"}, 403)
         result = save_source(st, str(body.get("namespace") or ""), str(body.get("key") or ""),
                              body.get("value"), user=_who(actor))
         if not result.get("ok"):

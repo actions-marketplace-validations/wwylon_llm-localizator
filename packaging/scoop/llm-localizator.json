@@ -1,17 +1,17 @@
 {
-    "version": "0.6.10",
+    "version": "0.6.11",
     "description": "Translate, validate and scan message catalogues with local or cloud LLMs.",
     "homepage": "https://llm-localizator.dev/",
     "license": "MIT",
     "depends": "python",
-    "url": "https://files.pythonhosted.org/packages/74/fb/4c055cfc0937d6c5cc9510ef2b8f635f6deb280bc8505d4ab66dee751e9a/llm_localizator-0.6.10-py3-none-any.whl",
-    "hash": "1232cf325cfc914362c7c27f5a06c712cde16c9e3e80aa28b39ea124490d23ba",
+    "url": "https://files.pythonhosted.org/packages/36/57/3476981607a177b2e005eb81d2b61a8328300fb6328cecea1cbdfecadf4e/llm_localizator-0.6.11-py3-none-any.whl",
+    "hash": "cf29197670b983f28e15e041420d684deed84b31b4a80a5e79d016c8219d5713",
     "installer": {
         "script": [
-            "python -m venv \"$dir\venv\"",
-            "& \"$dir\venv\Scripts\python.exe\" -m pip install --quiet \"$dir\$fname\""
+            "python -m venv \"$dir\\venv\"",
+            "& \"$dir\\venv\\Scripts\\python.exe\" -m pip install --quiet \"$dir\\$fname\""
         ]
     },
-    "bin": "venv\Scripts\llm-localizator.exe",
+    "bin": "venv\\Scripts\\llm-localizator.exe",
     "checkver": { "url": "https://pypi.org/pypi/llm-localizator/json", "jsonpath": "$.info.version" }
 }

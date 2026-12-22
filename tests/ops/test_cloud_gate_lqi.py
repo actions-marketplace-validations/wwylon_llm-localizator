@@ -123,7 +123,7 @@ def test_keys_forwarded_to_workers_and_queue(tmp_path, make_config, monkeypatch)
 
     ov: dict = {}
     monkeypatch.setattr(review_mod, "tq_available", lambda: True)
-    monkeypatch.setattr(review_mod, "submit", lambda c, j, o: ov.update(o) or Outcome())
+    monkeypatch.setattr("llm_localizator.ops.enqueue.submit", lambda c, j, o: ov.update(o) or Outcome())
     op_review(cfg, ReviewRequest(locales=["pl"], keys=["app.hello", "app.bye"]))
     assert ov["--keys"] == "app.hello,app.bye"
 

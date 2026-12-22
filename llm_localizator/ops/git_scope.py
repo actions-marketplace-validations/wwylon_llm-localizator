@@ -34,14 +34,17 @@ def git_changed_paths(root: Path, *, since: str | None = None) -> list[str]:
 
     Uses ``git diff --name-only`` against ``HEAD`` (unstaged + staged) and,
     when *since* is set, also ``git diff --name-only <since>...HEAD``.
-    Returns paths relative to *root*. Empty list when git is unavailable or
-    the directory is not a repository.
+    Returns paths relative to *root*, also when *root* is a subfolder of the repository. Without *since* the list
+    is empty when git is unavailable or the directory is not a repository; a *since* git cannot resolve raises
+    ``ValueError``, because an empty list would read as "nothing changed" (code health O9).
     """
+    if since is not None and since.startswith("-"):
+        raise ValueError(f"--since needs a branch, tag or commit, not {since!r}")
     root = root.resolve()
     names: list[str] = []
     seen: set[str] = set()
 
-    def _run(args: list[str]) -> None:
+    def _run(args: list[str], *, must: bool = False) -> None:
         try:
             proc = subprocess.run(
                 ["git", *args],
@@ -52,12 +55,16 @@ def git_changed_paths(root: Path, *, since: str | None = None) -> list[str]:
                 errors="replace",
                 check=False,
             )
-        except OSError:
+        except OSError as exc:
+            if must:
+                raise ValueError(f"git is needed for --since: {exc}") from exc
             return
         if proc.returncode != 0:
+            if must:
+                why = (proc.stderr or "").strip().splitlines()
+                raise ValueError(f"git cannot compare with {since!r}: {why[0] if why else 'unknown error'}")
             return
-        for line in proc.stdout.splitlines():
-            rel = line.strip().replace("\\", "/")
+        for rel in proc.stdout.split("\0"):
             if not rel or rel in seen:
                 continue
             seen.add(rel)
@@ -65,10 +72,10 @@ def git_changed_paths(root: Path, *, since: str | None = None) -> list[str]:
                 names.append(rel)
 
     # Unstaged + staged vs HEAD.
-    _run(["diff", "--name-only", "HEAD"])
-    _run(["diff", "--name-only", "--cached"])
+    _run(["diff", "--relative", "--name-only", "-z", "HEAD"])
+    _run(["diff", "--relative", "--name-only", "-z", "--cached"])
     # Untracked files that are not ignored.
-    _run(["ls-files", "--others", "--exclude-standard"])
+    _run(["ls-files", "--others", "--exclude-standard", "-z"])
     if since:
-        _run(["diff", "--name-only", f"{since}...HEAD"])
+        _run(["diff", "--relative", "--name-only", "-z", f"{since}...HEAD", "--"], must=True)
     return names

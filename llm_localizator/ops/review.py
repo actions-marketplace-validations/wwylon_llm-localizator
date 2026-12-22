@@ -7,9 +7,10 @@ from collections.abc import Callable
 from ..catalog import catalog_for
 from ..pipeline.review import ReviewResult, run_review
 from ..projects import ProjectConfig
-from ..projects.taskqueue import TaskqueueNotFound, submit, tq_available
+from ..projects.taskqueue import TaskqueueNotFound, tq_available
 from ..providers import project_provider
 from .cloud_gate import cloud_session
+from .enqueue import enqueue_namespace_jobs
 from .queue_policy import should_enqueue
 from .types import OpResult, ReviewRequest, resolve_namespaces
 
@@ -46,21 +47,22 @@ def _op_review_body(cfg, req, *, enqueue: bool, report: Reporter | None) -> OpRe
         if locales:
             overrides["--locales"] = ",".join(locales)
         namespaces = resolve_namespaces(req.namespace, req.namespaces)
-        if namespaces and len(namespaces) == 1:
-            overrides["--namespace"] = namespaces[0]
         if req.model:
             overrides["--model"] = req.model
         if req.keys:
             overrides["--keys"] = ",".join(req.keys)
+        if req.batch_size and req.batch_size != ReviewRequest.batch_size:
+            overrides["--batch-size"] = str(req.batch_size)
         try:
-            outcome = submit(cfg, "review", overrides)
+            # One task per section: two sections used to become "the whole project" (code health O1).
+            any_ok, messages, task_ids = enqueue_namespace_jobs(cfg, "review", overrides, namespaces)
             return OpResult(
-                ok=outcome.ok,
-                exit_code=outcome.exit_code,
+                ok=any_ok,
+                exit_code=0 if any_ok else 1,
                 command="review",
-                summary=outcome.message,
-                lines=[outcome.message] if outcome.message else [],
-                data={"submitted": outcome.ok, "taskIds": list(outcome.task_ids)},
+                summary=messages[0] if messages else "",
+                lines=messages,
+                data={"submitted": any_ok, "taskIds": task_ids},
             )
         except TaskqueueNotFound as exc:
             return OpResult(ok=False, exit_code=1, command="review", summary=str(exc))

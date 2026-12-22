@@ -1099,11 +1099,14 @@
     copyBtn.textContent = t("wf_copy_to", "Copy to project…");
   }
 
-  var lastProject = project();
+  // The first load waits for the project list. Loading before and again after it dropped edits made in between
+  // (code health D10).
+  var lastProject = null;
+  var labelsReady = false;
   var projSel = document.getElementById("project-select");
   if (projSel) {
     projSel.addEventListener("change", function () {
-      if (project() === lastProject) return;
+      if (!labelsReady || project() === lastProject) return;
       lastProject = project();
       stopPoll();
       state.active = ""; state.selected = null; state.slot = null;
@@ -1119,6 +1122,9 @@
     : Promise.resolve();
   ready.then(function () {
     relabelHead();
+    labelsReady = true;
+    if (projSel && !projSel.options.length) return;  // its "change" event loads
+    lastProject = project();
     load(false);
   });
 })();

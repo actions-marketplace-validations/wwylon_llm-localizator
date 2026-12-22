@@ -18,6 +18,7 @@ from pathlib import Path
 import yaml
 
 from ..catalog.io import atomic_write_text
+from ..catalog.mutation_lock import mutation_lock
 from .config import CONFIG_FILENAME, ConfigError
 
 __all__ = ["RegistryEntry", "registry_home", "registry_path", "load_registry",
@@ -46,6 +47,12 @@ def registry_path() -> Path:
     return registry_home() / "projects.yaml"
 
 
+def _registry_lock():
+    """Held around read-change-write, so two registrations at once both survive (code health A15)."""
+    path = registry_path()
+    return mutation_lock(path.with_name(path.name + ".lock"), timeout_s=60.0)
+
+
 def load_registry() -> dict[str, RegistryEntry]:
     path = registry_path()
     if not path.exists():
@@ -71,6 +78,11 @@ def register_project(
     name: str, root: Path, config: str = CONFIG_FILENAME, *, force: bool = False,
 ) -> Path:
     """Add or update an entry, preserving any others. Returns the registry path."""
+    with _registry_lock():
+        return _register_project(name, root, config, force=force)
+
+
+def _register_project(name: str, root: Path, config: str, *, force: bool) -> Path:
     path = registry_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     raw = {}
@@ -156,23 +168,25 @@ def list_projects() -> list[dict]:
 
 def unregister_project(name: str) -> None:
     """Drop the registry entry only; the project's config and state are never touched."""
-    raw = _read_raw()
-    projects = raw.get("projects") or {}
-    if name not in projects:
-        raise ConfigError(f"project {name!r} is not registered (known: {', '.join(sorted(projects)) or 'none'})")
-    del projects[name]
-    _write_raw(raw)
+    with _registry_lock():
+        raw = _read_raw()
+        projects = raw.get("projects") or {}
+        if name not in projects:
+            raise ConfigError(f"project {name!r} is not registered (known: {', '.join(sorted(projects)) or 'none'})")
+        del projects[name]
+        _write_raw(raw)
 
 
 def rename_project(old: str, new: str) -> None:
-    raw = _read_raw()
-    projects = raw.get("projects") or {}
-    if old not in projects:
-        raise ConfigError(f"project {old!r} is not registered")
-    if new in projects:
-        raise ConfigError(f"project name {new!r} is already registered at {projects[new].get('root')}")
-    projects[new] = projects.pop(old)
-    _write_raw(raw)
+    with _registry_lock():
+        raw = _read_raw()
+        projects = raw.get("projects") or {}
+        if old not in projects:
+            raise ConfigError(f"project {old!r} is not registered")
+        if new in projects:
+            raise ConfigError(f"project name {new!r} is already registered at {projects[new].get('root')}")
+        projects[new] = projects.pop(old)
+        _write_raw(raw)
 
 
 def relocate_project(name: str, folder: str | Path) -> Path:
@@ -194,8 +208,9 @@ def prune_projects() -> list[str]:
     """Unregister entries whose config file is gone. Returns the removed names."""
     gone = [p["name"] for p in list_projects() if not p["exists"]]
     if gone:
-        raw = _read_raw()
-        for name in gone:
-            raw["projects"].pop(name, None)
-        _write_raw(raw)
+        with _registry_lock():
+            raw = _read_raw()
+            for name in gone:
+                (raw.get("projects") or {}).pop(name, None)
+            _write_raw(raw)
     return gone

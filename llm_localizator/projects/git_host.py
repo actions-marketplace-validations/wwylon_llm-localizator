@@ -78,14 +78,19 @@ def _catalog_prefix(cfg: ProjectConfig) -> str:
 
 def changed_catalog_files(cfg: ProjectConfig, runner: Runner) -> list[str]:
     """Catalogue paths with uncommitted changes, relative to the project root."""
-    out = _must(runner, ["git", "status", "--porcelain", "-uall", "--", _catalog_prefix(cfg)], Path(cfg.root))
+    root = Path(cfg.root)
+    # Status names files from the top of the repository; `git add` below runs in the project folder, which may be
+    # a subfolder (code health C17).
+    prefix = _must(runner, ["git", "rev-parse", "--show-prefix"], root).strip()
+    out = _must(runner, ["git", "status", "--porcelain", "-z", "-uall", "--", _catalog_prefix(cfg)], root)
     files: list[str] = []
-    for line in out.splitlines():
-        path = line[3:].strip().strip('"')
-        if " -> " in path:
-            path = path.split(" -> ", 1)[1]
+    rows = iter(out.split("\0"))
+    for row in rows:
+        path = row[3:]
+        if row[:1] in "RC" and path:
+            next(rows, None)  # -z puts the old name of a rename in its own field
         if path:
-            files.append(path)
+            files.append(path.removeprefix(prefix))
     return sorted(dict.fromkeys(files))
 
 

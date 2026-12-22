@@ -61,7 +61,7 @@ def test_queued_review_forwards_namespace(monkeypatch, tmp_path, make_config) ->
 
     monkeypatch.setattr(review_mod, "tq_available", lambda: True)
     monkeypatch.setattr(review_mod, "should_enqueue", lambda **kw: True)
-    monkeypatch.setattr(review_mod, "submit", fake_submit)
+    monkeypatch.setattr("llm_localizator.ops.enqueue.submit", fake_submit)
     monkeypatch.setattr(review_mod, "cloud_session", fake_cloud_session)
 
     from llm_localizator.ops.types import ReviewRequest

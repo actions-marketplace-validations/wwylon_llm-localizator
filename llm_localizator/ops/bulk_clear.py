@@ -26,7 +26,7 @@ from ..core.validate import classify_failure, validate_translation
 from ..pipeline.recording import provenance_stores
 from ..projects import ProjectConfig
 from .status import collect_missing
-from .types import BulkClearRequest, OpResult
+from .types import BulkClearRequest, OpResult, resolve_namespaces
 
 __all__ = ["op_bulk_clear"]
 
@@ -46,10 +46,11 @@ def _repairable(entry: dict | None) -> bool:
 
 def _broken_keys(cfg: ProjectConfig, catalog, locales: list[str], req: BulkClearRequest, state):
     """Yield ``(locale, ns, key, why)`` for translations that fail a hard or Latin-leftover check."""
+    scope = resolve_namespaces(req.namespace, req.namespaces)
     glossary_cache = cfg.glossary_cache()
     standard = get_standard(getattr(cfg, "catalog_standard", None))
     for ns in cfg.namespaces_for(catalog):
-        if req.namespace and ns != req.namespace:
+        if scope and ns not in scope:
             continue
         source = catalog.load(cfg.source_locale, ns)
         glossary = glossary_cache.get(cfg.glossary_domains_for(ns))
@@ -81,6 +82,7 @@ def op_bulk_clear(cfg: ProjectConfig, req: BulkClearRequest) -> OpResult:
                                 "--invalid or --latin-leftover")
     catalog = catalog_for(cfg)
     stores = provenance_stores(cfg)
+    scope = resolve_namespaces(req.namespace, req.namespaces)
     locales = list(req.locales or ([req.locale] if req.locale else cfg.active_targets()))
     cutoff = datetime.now(timezone.utc) - timedelta(days=days) if days is not None else None
     picked: list[tuple[str, str, str, str]] = []
@@ -89,12 +91,12 @@ def op_bulk_clear(cfg: ProjectConfig, req: BulkClearRequest) -> OpResult:
             if locale not in locales:
                 continue
             for ns, key, reason in items:
-                if reason == "stale" and (not req.namespace or ns == req.namespace):
+                if reason == "stale" and (not scope or ns in scope):
                     picked.append((locale, ns, key, "stale"))
     if cutoff is not None:
         for locale in locales:
             for ns in cfg.namespaces_for(catalog):
-                if req.namespace and ns != req.namespace:
+                if scope and ns not in scope:
                     continue
                 for key in catalog.load(cfg.source_locale, ns):
                     entry = stores.state.entry(locale, ns, key)

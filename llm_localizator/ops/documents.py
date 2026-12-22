@@ -8,9 +8,10 @@ from pathlib import Path
 from ..catalog.io import atomic_write_text, read_json
 from ..pipeline.documents import translate_document
 from ..projects import ProjectConfig
-from ..projects.taskqueue import TaskqueueNotFound, submit
+from ..projects.taskqueue import TaskqueueNotFound, submit, tq_available
 from ..providers import project_provider
 from .cloud_gate import cloud_session
+from .queue_policy import should_enqueue
 from .types import DocumentsRequest, OpResult
 
 __all__ = [
@@ -234,7 +235,10 @@ def op_documents(cfg: ProjectConfig, req: DocumentsRequest, *, report=None) -> O
     locales = list(req.locales) if req.locales else list(cfg.active_targets())
     texts = document_source_texts(cfg, doc_dir, docs)
     texts_by_locale = {loc: list(texts) for loc in locales}
-    enqueue = bool(req.submit) and not bool(getattr(req, "inline", False))
+    inline = bool(getattr(req, "inline", False))
+    # Without the queue tool the run happens here, as for the other model commands (code health O12).
+    enqueue = bool(req.submit) and not inline and should_enqueue(
+        submit=True, inline=inline, dry_run=req.dry_run, tq=tq_available())
     with cloud_session(
         cfg, "documents", locales=locales,
         keys=list(docs),
@@ -287,8 +291,8 @@ def _documents_body(
             overrides["--locales"] = ",".join(locales)
         if req.model:
             overrides["--model"] = req.model
-        if req.dry_run:
-            overrides["--dry-run"] = "true"
+        if req.doc:
+            overrides["--doc"] = req.doc  # one document, not the whole folder (code health O1)
         if req.doc_dir:
             # A named collection (`translate --collection rules`) is not the [documents]
             # default: the queued run must read the same tree this preview read.

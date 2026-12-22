@@ -45,6 +45,13 @@ def run(args: argparse.Namespace) -> int:
         return result.exit_code
     rows = result.data.get("locales", [])
     wanted = {x.strip() for x in (args.locales or "").split(",") if x.strip()}
+    known = {r["locale"] for r in rows} | set(cfg.targets) | set(cfg.frozen)
+    unknown = sorted(wanted - known)
+    if unknown:
+        # A typing mistake used to check nothing and pass the build (code health O8).
+        print(f"error: unknown locale(s): {', '.join(unknown)} (project has: {', '.join(sorted(known))})",
+              file=sys.stderr)
+        return 64
     if wanted:
         rows = [r for r in rows if r["locale"] in wanted]
     problems = evaluate(rows, min_coverage=args.min_coverage, allow_stale=args.allow_stale)

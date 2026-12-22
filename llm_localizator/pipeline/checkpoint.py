@@ -9,7 +9,7 @@ from ..catalog import Catalog, StateStore
 from ..catalog.flush_journal import FlushIntent, FlushJournal
 from ..catalog.history import HistoryEvent, HistoryStore
 from ..catalog.scores import ScoreStore
-from ..catalog.state import is_verified, needs_translation, now_iso, state_key
+from ..catalog.state import is_locked, is_verified, needs_translation, now_iso, state_key
 
 __all__ = ["flush_pending", "accept_allowed", "FlushResult"]
 
@@ -58,6 +58,8 @@ def accept_allowed(
     *context* is ``ContextNotes.stale_args`` so a key selected because its
     translator context changed is still accepted.
     """
+    if is_locked(entry):
+        return False  # locked after the run picked its work (code health A8)
     if not force and is_verified(entry):
         return False
     if allow_current or force:

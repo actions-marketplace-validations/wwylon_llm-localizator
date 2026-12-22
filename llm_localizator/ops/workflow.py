@@ -207,5 +207,12 @@ def op_workflow_run(cfg: ProjectConfig, req: WorkflowRequest) -> OpResult:
     # A workflow's own locale scope narrows the run; an explicit request narrows further.
     if spec.locales:
         scoped = [loc for loc in (req.locales or spec.locales) if loc in spec.locales]
+        if not scoped:
+            # An empty list means "every language" further on (code health O2).
+            return OpResult(
+                ok=False, exit_code=64, command="workflow",
+                summary=f"workflow {spec.name!r} covers only {', '.join(spec.locales)}; "
+                        f"not {', '.join(req.locales or [])}",
+            )
         req = WorkflowRequest(**{**req.__dict__, "locales": scoped})
     return workflow_run.start_run(cfg, spec, req)

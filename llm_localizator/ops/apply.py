@@ -157,8 +157,7 @@ def enqueue_translate_task(cfg: ProjectConfig) -> bool:
         from ..projects.taskqueue import tq_available, submit as tq_submit
 
         if tq_available():
-            tq_submit(cfg, "translate", {})
-            return True
+            return bool(tq_submit(cfg, "translate", {}).ok)
     except Exception:
         pass
     return False

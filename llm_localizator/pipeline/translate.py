@@ -699,9 +699,12 @@ def _translate_locale_group(st: _Run, locale: str, model: str, items: list[WorkI
     """Translate one locale's work items in batches; returns the locale context."""
     cfg, report = st.cfg, st.report
     loc_provider = st.provider_for(locale)
-    from ..catalog.cloud_cost import paying_cloud_kind, resolve_translation_model
+    from ..catalog.cloud_cost import CLOUD_KINDS, budgeted_cloud_kind, paying_cloud_kind, resolve_translation_model
 
     cloud_kind = paying_cloud_kind(cfg, locale)
+    if cloud_kind is None and getattr(loc_provider, "kind", None) in CLOUD_KINDS:
+        # Built as a cloud provider before the budget ran out: it must stay behind the per-batch check.
+        cloud_kind = budgeted_cloud_kind(cfg, locale)
     if cloud_kind and model not in set(cfg.namespace_models.values()):
         model = resolve_translation_model(cfg, locale, cloud_kind)
     register, _style_notes = cfg.style_for(locale, model)
@@ -804,6 +807,7 @@ def _process_batch(st: _Run, lc: _Loc, ctx: _GroupCtx, batch: list[WorkItem]) ->
             enforce_keys=False,
             take_hold=False,  # run-level hold already covers the ceiling
             own_hold=st.hold_id,  # ...so do not count it a second time against this batch
+            started=True,  # a used-up budget stops here instead of passing as "not a cloud run"
         )
         if batch_decision.refuse:
             report(batch_decision.message)

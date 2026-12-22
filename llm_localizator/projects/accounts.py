@@ -436,11 +436,19 @@ class AccountStore:
             self._reload()
             return self._set_role(user_id, known, locales, status)
 
+    @staticmethod
+    def _is_last_admin(users, user) -> bool:
+        """Whether nobody could manage accounts without ``user`` (code health B13)."""
+        admins = [u for u in users if u.role == ROLE_ADMIN and u.status == STATUS_APPROVED]
+        return len(admins) == 1 and admins[0].id == user.id
+
     def _set_role(self, user_id, known, locales, status) -> dict[str, Any]:
         users = self._load_users()
         for user in users:
             if user.id != user_id:
                 continue
+            if (known != ROLE_ADMIN or status != STATUS_APPROVED) and self._is_last_admin(users, user):
+                return {"ok": False, "error": "cannot demote the last Admin"}
             user.role = known
             user.status = status
             if locales is not None:
@@ -460,6 +468,8 @@ class AccountStore:
         for user in users:
             if user.id != user_id:
                 continue
+            if self._is_last_admin(users, user):
+                return {"ok": False, "error": "cannot deny the last Admin"}
             user.status = STATUS_DENIED
             user.role = None
             user.updated_at = now_iso()
@@ -498,14 +508,7 @@ class AccountStore:
                 break
         if target is None:
             return {"ok": False, "error": "user not found"}
-        if (
-            target.role == ROLE_ADMIN
-            and target.status == STATUS_APPROVED
-            and sum(
-                1 for u in users
-                if u.role == ROLE_ADMIN and u.status == STATUS_APPROVED
-            ) <= 1
-        ):
+        if self._is_last_admin(users, target):
             return {"ok": False, "error": "cannot remove the last Admin"}
         remaining = [u for u in users if u.id != user_id]
         self._save_users(remaining)

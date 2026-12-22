@@ -50,7 +50,18 @@ __all__ = [
     "diff_payload",
 ]
 
-_BRANCH_NAME = re.compile(r"^[A-Za-z0-9._/-]{1,120}$")
+_BRANCH_NAME = re.compile(r"[A-Za-z0-9._/-]{1,120}")
+
+
+def _valid_branch_name(name: str) -> bool:
+    """A git branch name that is also a safe folder below ``state/branches``.
+
+    ``.`` meant "every branch" and ``/x`` a folder outside the project: deleting such a branch removed that
+    folder (code health A1).
+    """
+    if not _BRANCH_NAME.fullmatch(name) or ".." in name:
+        return False
+    return all(part and not part.startswith(".") and not part.endswith(".") for part in name.split("/"))
 
 
 class BranchRegistry:
@@ -261,10 +272,10 @@ def track_branch(
     auto_translate: bool = True,
 ) -> dict[str, Any]:
     name = (name or "").strip()
-    if not name or not _BRANCH_NAME.match(name) or ".." in name:
+    if not _valid_branch_name(name):
         return {"ok": False, "error": "invalid branch name"}
     base = (base or cfg.source_branch or "main").strip()
-    if not _BRANCH_NAME.match(base) or ".." in base:
+    if not _valid_branch_name(base):
         return {"ok": False, "error": "invalid base branch name"}
     reg = BranchRegistry(cfg.state_root())
     data = reg.load()
@@ -522,7 +533,11 @@ def delete_branch(cfg: ProjectConfig, name: str, *, confirm: bool = False) -> di
     if data.get("active") == name:
         data["active"] = None
     reg.save(data)
-    shutil.rmtree(reg.branch_dir(name), ignore_errors=True)
+    # A name stored by an older version may point outside: forget it, but delete nothing.
+    if _valid_branch_name(name):
+        folder, parent = reg.branch_dir(name).resolve(), (reg.state_root / "branches").resolve()
+        if folder != parent and folder.is_relative_to(parent):
+            shutil.rmtree(folder, ignore_errors=True)
     return {"ok": True, **list_branches(cfg)}
 
 

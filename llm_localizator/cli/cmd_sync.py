@@ -13,13 +13,13 @@ __all__ = ["run_submit", "run_execute"]
 
 
 def run_submit(args: argparse.Namespace) -> int:
+    if getattr(args, "dry_run", False):
+        return run_execute(args)  # a preview runs here; it used to queue a job (code health O12)
     cfg = resolve(args.project, args.config)
     overrides: dict[str, str] = {}
     locales = list(getattr(args, "locales", None) or cfg.active_targets())
     if locales:
         overrides["--locales"] = ",".join(locales)
-    if getattr(args, "dry_run", False):
-        overrides["--dry-run"] = "true"
     # Blueprint already passes --no-translate; keep override for hand retries.
     if getattr(args, "no_translate", False):
         overrides["--no-translate"] = "true"
