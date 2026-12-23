@@ -33,16 +33,16 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from .base import Catalog, FlatMessages, warn_comments_lost
-from .io import atomic_write_text
+from .base import Catalog, FlatMessages
+from .splice import apply_edits, line_span, newline_of, read_source, write_source
 
 __all__ = ["IosStringsCatalog"]
 
-# Match: "KEY" = "VALUE";
+# Match: "KEY" = "VALUE"; Apple also allows a plain word as the key: KEY = "VALUE";
 # Comments are matched too, so a commented-out pair is skipped; "//" inside a string
 # is safe because the pair alternative consumes the whole string first.
 _PAIR_RE = re.compile(
-    r'/\*.*?\*/|//[^\n]*|"((?:[^"\\]|\\.)*)"\s*=\s*"((?:[^"\\]|\\.)*)"\s*;',
+    r'/\*.*?\*/|//[^\n]*|(?:"((?:[^"\\]|\\.)*)"|([\w.$:/-]+))\s*=\s*"((?:[^"\\]|\\.)*)"\s*;',
     re.DOTALL,
 )
 _HEX4 = re.compile(r"[0-9a-fA-F]{4}")
@@ -87,24 +87,29 @@ def _escape(s: str) -> str:
     return "".join(out)
 
 
-def _parse_strings(text: str) -> FlatMessages:
-    out: FlatMessages = {}
+def _pairs(text: str) -> list[tuple[re.Match, str, str]]:
+    """``(match, key, value)`` of every entry; group 3 of the match is the value as written."""
+    out = []
     for m in _PAIR_RE.finditer(text):
-        if m.group(1) is None:
+        if m.group(3) is None:
             continue  # a comment
-        key = _unescape(m.group(1))
-        val = _unescape(m.group(2))
-        out[key] = val
+        out.append((m, m.group(2) if m.group(1) is None else _unescape(m.group(1)), _unescape(m.group(3))))
     return out
 
 
-def _render_strings(messages: FlatMessages) -> str:
-    lines = []
-    for key, val in sorted(messages.items()):
-        ek = _escape(key)
-        ev = _escape(val)
-        lines.append(f'"{ek}" = "{ev}";')
-    return "\n".join(lines) + "\n"
+def _parse_strings(text: str) -> FlatMessages:
+    return {key: value for _m, key, value in _pairs(text)}
+
+
+def _read(path: Path) -> tuple[str, str]:
+    """.strings files may be UTF-16 (older Xcode) or UTF-8."""
+    try:
+        return read_source(path)
+    except UnicodeError:
+        try:
+            return path.read_bytes().decode("utf-16"), "utf-16"
+        except UnicodeError:
+            raise ValueError(f"{path}: not decodable as UTF-8 or UTF-16; refusing to treat it as empty") from None
 
 
 class IosStringsCatalog(Catalog):
@@ -120,17 +125,22 @@ class IosStringsCatalog(Catalog):
     def _parse_file(path: Path) -> FlatMessages:
         if not path.exists():
             return {}
-        # .strings files may be UTF-16 (Xcode default) or UTF-8
-        for enc in ("utf-8-sig", "utf-16", "utf-8"):
-            try:
-                return _parse_strings(path.read_text(encoding=enc))
-            except (UnicodeDecodeError, UnicodeError):
-                continue
-        raise ValueError(f"{path}: not decodable as UTF-8 or UTF-16; refusing to treat it as empty")
+        return _parse_strings(_read(path)[0])
 
     def save(self, locale: str, namespace: str | None, messages: FlatMessages) -> None:
         path = self.path_for(locale, namespace)
-        warn_comments_lost(path, "ios-strings", lambda t: "/*" in t or "//" in t)
-        payload = _render_strings(messages)
-        atomic_write_text(path, payload)
+        text, encoding = _read(path) if path.is_file() else ("", "utf-8")
+        nl = newline_of(text)
+        edits: list[tuple[int, int, str]] = []
+        known: set[str] = set()
+        for m, key, value in _pairs(text):
+            known.add(key)
+            if key not in messages:
+                edits.append((*line_span(text, m.start(), m.end()), ""))
+            elif messages[key] != value:
+                edits.append((m.start(3), m.end(3), _escape(messages[key])))
+        added = "".join(f'"{_escape(k)}" = "{_escape(messages[k])}";{nl}' for k in sorted(messages) if k not in known)
+        if added:
+            edits.append((len(text), len(text), ("" if not text or text.endswith("\n") else nl) + added))
+        write_source(path, apply_edits(text, edits), encoding)
         self._bust_cache(path)

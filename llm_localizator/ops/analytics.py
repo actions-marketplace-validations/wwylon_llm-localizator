@@ -7,7 +7,7 @@ from collections.abc import Callable
 from datetime import datetime, timezone
 from typing import Any
 
-from ..catalog import build_catalog
+from ..catalog import catalog_for
 from ..catalog.scores import ScoreStore
 from ..catalog.state import StateStore, parse_translated_at
 from ..pipeline.run_manifest import iter_run_records
@@ -162,9 +162,7 @@ def collect_lag_analytics(
     sample_limit: int = 500,
 ) -> dict[str, Any]:
     """Derive verify/score lag from existing state + score timestamps."""
-    catalog = build_catalog(
-        cfg.catalog_format, cfg.root, cfg.catalog_path, cfg.source_locale,
-    )
+    catalog = catalog_for(cfg)
     state = StateStore(cfg.state_root())
     scores = ScoreStore(cfg.scores_root())
     target_locales = locales or list(cfg.active_targets())

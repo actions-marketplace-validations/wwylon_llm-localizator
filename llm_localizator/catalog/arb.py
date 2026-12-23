@@ -20,7 +20,8 @@ import json
 from pathlib import Path
 
 from .base import Catalog, FlatMessages, Message
-from .io import atomic_write_text, load_json_object
+from .io import load_json_object
+from .splice import write_like
 
 __all__ = ["ArbCatalog"]
 
@@ -77,17 +78,20 @@ class ArbCatalog(Catalog):
         # not lost, and so a translator opening the file sees the guidance.
         source = self._raw(self.source_locale, namespace) if locale != self.source_locale else {}
 
-        out: dict = {}
-        for attr in ("@@locale", "@@last_modified", "@@context"):
-            if attr in existing:
-                out[attr] = existing[attr]
-        out["@@locale"] = locale
+        out: dict = {k: v for k, v in existing.items() if k.startswith("@@")}
+        if str(out.get("@@locale", "")).replace("_", "-") != locale:
+            out["@@locale"] = locale
 
         for key, value in messages.items():
             out[key] = value
             meta = existing.get(f"@{key}") or source.get(f"@{key}")
             if isinstance(meta, dict) and meta:
                 out[f"@{key}"] = meta
+        for key, value in existing.items():
+            owner = key[1:] if key.startswith("@") else key
+            if key not in out and (key == owner and not isinstance(value, str)
+                                   or key != owner and (owner in out or owner not in existing)):
+                out[key] = value  # not a text: stays
 
-        atomic_write_text(path, json.dumps(out, ensure_ascii=False, indent=2) + "\n")
+        write_like(path, json.dumps(out, ensure_ascii=False, indent=2) + "\n")
         self._bust_cache(path)

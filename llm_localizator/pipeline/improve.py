@@ -13,7 +13,7 @@ from typing import Any
 from datetime import datetime, timedelta, timezone
 
 from ._shared import WorkItem, _item_context, _item_glossary
-from ..catalog import Catalog, FlagStore, StateStore, build_catalog
+from ..catalog import Catalog, FlagStore, StateStore, catalog_for
 from ..catalog.history import HistoryEvent, HistoryStore, make_history_event
 from ..catalog.mutation_lock import project_mutation_lock
 from ..catalog.scores import ScoreStore, quality_score_of
@@ -284,9 +284,7 @@ def run_improve(
         report(blocked)
         return ImproveResult(failed=1, details=[blocked])
     require_context_json(cfg.context_dir)
-    catalog = catalog or build_catalog(
-        cfg.catalog_format, cfg.root, cfg.catalog_path, cfg.source_locale
-    )
+    catalog = catalog or catalog_for(cfg)
     glossary = load_glossary(cfg.glossary_path)
     examples_by_locale = load_examples(cfg.examples_file)
     notes = ContextNotes(cfg.context_dir)
@@ -320,8 +318,11 @@ def run_improve(
             history=history, include_rejected=include_rejected,
             return_skipped=True,
         )
+    from .checkpoint import drop_refused
+
+    work, refused = drop_refused(catalog, work, lambda row: (row[0], row[1]), report)
     result = ImproveResult(
-        considered=len(work), dry_run=dry_run, skipped_recent=skipped_recent,
+        considered=len(work), dry_run=dry_run, skipped_recent=skipped_recent, details=refused, failed=len(refused),
     )
     manifest = RunManifest.start(
         command="improve",
@@ -471,7 +472,7 @@ class _Flusher:
             baselines=self.baselines,
             run_id=self.run_id,
         )
-        skipped = list(getattr(outcome, "skipped_external", None) or [])
+        skipped = [*outcome.skipped_external, *outcome.refused_keys]
         self.skipped_external_at_flush += len(skipped)
         self.skipped_external_keys.extend(skipped)
         keep = {(loc, n, k) for loc, n, k in skipped}

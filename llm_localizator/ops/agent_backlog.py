@@ -6,7 +6,7 @@ from ..catalog.io import atomic_write_text
 from ..projects.paths import project_path
 
 from collections import defaultdict
-from ..catalog import build_catalog
+from ..catalog import catalog_for
 from ..catalog.review_queue import agent_notes
 from ..projects import ProjectConfig
 from .catalogue_gaps import GAP_REASONS, CatalogueGap, iter_catalogue_gaps
@@ -97,9 +97,7 @@ def format_agent_notes(notes: list[dict]) -> str:
 
 
 def op_agent_backlog(cfg: ProjectConfig, req: AgentBacklogRequest) -> OpResult:
-    catalog = build_catalog(
-        cfg.catalog_format, cfg.root, cfg.catalog_path, cfg.source_locale,
-    )
+    catalog = catalog_for(cfg)
     namespaces = resolve_namespaces(req.namespace, req.namespaces)
     reasons = req.reasons
     if reasons:

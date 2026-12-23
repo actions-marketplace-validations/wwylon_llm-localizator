@@ -5,8 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Iterable, Iterator
 
-from ..core.hash import src_hash
-from ..catalog import StateStore, build_catalog, needs_translation
+from ..catalog import StateStore, catalog_for, needs_translation
+from ..catalog.state import same_text
 from ..projects import ProjectConfig
 
 __all__ = [
@@ -31,7 +31,7 @@ class CatalogueGap:
 
 def edited_outside(entry: dict, text: str) -> bool:
     recorded = entry.get("tgt_sha")
-    return isinstance(recorded, str) and recorded != src_hash(text.strip())
+    return isinstance(recorded, str) and not same_text(recorded, text.strip())
 
 
 def resolve_gap_locales(cfg: ProjectConfig, locales: list[str] | None) -> list[str]:
@@ -67,9 +67,7 @@ def iter_catalogue_gaps(
         raise ValueError(f"unknown gap reason(s): {sorted(unknown)}")
 
     if catalog is None:
-        catalog = build_catalog(
-            cfg.catalog_format, cfg.root, cfg.catalog_path, cfg.source_locale,
-        )
+        catalog = catalog_for(cfg)
     if state is None and cfg.state_dir:
         state = StateStore(cfg.state_dir)
 

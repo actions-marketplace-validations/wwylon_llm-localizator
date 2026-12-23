@@ -15,9 +15,8 @@ Standard Java escapes (``\\n``, ``\\t``, ``\\\\``, ``\\=``, ``\\uXXXX``) are dec
 on load; on save, backslashes, newlines and non-ASCII characters are re-escaped
 so a value round-trips.
 
-Saving rewrites the whole file (sorted by key), so ``#`` / ``!`` comments and
-blank lines are not preserved. A one-time warning is emitted the first time a
-file that contains comments is saved.
+Saving changes only the lines whose value changed; comments, blank lines and the
+order of the file stay. New keys go at the end, sorted.
 
 Typical path template (Spring Boot convention):
 
@@ -33,8 +32,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from .base import Catalog, FlatMessages, warn_comments_lost
-from .io import atomic_write_text
+from .base import Catalog, FlatMessages
+from .splice import apply_edits, newline_of, write_source
 
 __all__ = ["PropertiesCatalog"]
 
@@ -90,18 +89,26 @@ def _continues(line: str) -> bool:
     return (len(line) - len(line.rstrip("\\"))) % 2 == 1
 
 
-def _logical_lines(text: str) -> list[str]:
-    """Join backslash continuations."""
-    lines = text.splitlines()
-    out: list[str] = []
-    i = 0
-    while i < len(lines):
-        line = lines[i]
-        i += 1
-        while _continues(line) and i < len(lines):
-            line = line[:-1] + lines[i].lstrip()
-            i += 1
-        out.append(line)
+_LINE_RE = re.compile(r"[^\r\n]*(?:\r\n|\n|\r|$)")
+
+
+def _logical_lines(text: str) -> list[tuple[int, int, str]]:
+    """``(start, end, joined text)`` per entry line. A comment line never continues, whatever it ends with."""
+    out: list[tuple[int, int, str]] = []
+    pos = 0
+    while pos < len(text):
+        start = pos
+        match = _LINE_RE.match(text, pos)
+        assert match is not None
+        pos = match.end()
+        line = match.group(0).rstrip("\r\n")
+        if not _COMMENT_RE.match(line.lstrip(" \t\f")):
+            while _continues(line) and pos < len(text):
+                match = _LINE_RE.match(text, pos)
+                assert match is not None
+                pos = match.end()
+                line = line[:-1] + match.group(0).rstrip("\r\n").lstrip(" \t\f")
+        out.append((start, pos, line))
     return out
 
 
@@ -125,29 +132,35 @@ def _split_pair(line: str) -> tuple[str, str] | None:
     return key, rest
 
 
-def _parse_properties(text: str) -> FlatMessages:
-    out: FlatMessages = {}
-    for line in _logical_lines(text):
-        stripped = line.lstrip()
+def _entries(text: str) -> list[tuple[int, int, str, str]]:
+    """``(start, end, key, value)`` of every entry, in file order."""
+    out: list[tuple[int, int, str, str]] = []
+    for start, end, line in _logical_lines(text):
+        stripped = line.lstrip(" \t\f")
         if not stripped or _COMMENT_RE.match(stripped):
             continue
         pair = _split_pair(stripped)
-        if pair is None:
-            continue
-        key, val = pair
-        out[_unescape(key)] = _unescape(val.rstrip())
+        if pair is not None:
+            out.append((start, end, _unescape(pair[0]), _unescape(pair[1].rstrip())))
     return out
 
 
-def _has_comments(text: str) -> bool:
-    return any(_COMMENT_RE.match(ln.lstrip()) for ln in text.splitlines())
+def _parse_properties(text: str) -> FlatMessages:
+    return {key: value for _start, _end, key, value in _entries(text)}
 
 
-def _render_properties(messages: FlatMessages) -> str:
-    lines = []
-    for key, val in sorted(messages.items()):
-        lines.append(f"{_escape(key, key=True)}={_escape(val)}")
-    return "\n".join(lines) + "\n"
+def _render_line(key: str, value: str) -> str:
+    return f"{_escape(key, key=True)}={_escape(value)}"
+
+
+def _decode(path: Path) -> tuple[str, str]:
+    raw = path.read_bytes()
+    if raw.startswith(b"\xef\xbb\xbf"):
+        return raw.decode("utf-8-sig"), "utf-8-sig"
+    try:
+        return raw.decode("utf-8"), "utf-8"
+    except UnicodeDecodeError:
+        return raw.decode("iso-8859-1"), "iso-8859-1"
 
 
 class PropertiesCatalog(Catalog):
@@ -163,16 +176,22 @@ class PropertiesCatalog(Catalog):
     def _parse_file(path: Path) -> FlatMessages:
         if not path.exists():
             return {}
-        for enc in ("utf-8-sig", "utf-8", "iso-8859-1"):
-            try:
-                return _parse_properties(path.read_text(encoding=enc))
-            except UnicodeDecodeError:
-                continue
-        return {}
+        return _parse_properties(_decode(path)[0])
 
     def save(self, locale: str, namespace: str | None, messages: FlatMessages) -> None:
         path = self.path_for(locale, namespace)
-        warn_comments_lost(path, "properties", _has_comments)
-        payload = _render_properties(messages)
-        atomic_write_text(path, payload)
+        text, encoding = _decode(path) if path.exists() else ("", "utf-8")
+        nl = newline_of(text)
+        edits: list[tuple[int, int, str]] = []
+        known: set[str] = set()
+        for start, end, key, value in _entries(text):
+            known.add(key)
+            if key not in messages:
+                edits.append((start, end, ""))
+            elif messages[key] != value:
+                edits.append((start, end, _render_line(key, messages[key]) + nl))
+        added = "".join(_render_line(k, messages[k]) + nl for k in sorted(messages) if k not in known)
+        if added:
+            edits.append((len(text), len(text), ("" if not text or text.endswith(("\n", "\r")) else nl) + added))
+        write_source(path, apply_edits(text, edits), encoding)
         self._bust_cache(path)

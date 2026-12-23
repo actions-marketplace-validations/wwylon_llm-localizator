@@ -114,18 +114,18 @@ def test_android_notes_multiline_and_trailing(tmp_path: Path) -> None:
     ("php-array", "<?php\nreturn [\n    // note\n    'key' => 'v',\n];\n"),
     ("android-xml", "<resources><!-- note --><string name=\"key\">v</string></resources>"),
 ])
-def test_whole_file_rewrite_warns_once_about_comments(fmt: str, text: str, tmp_path: Path) -> None:
+def test_comments_stay_when_a_text_changes(fmt: str, text: str, tmp_path: Path) -> None:
     cat = _cat(fmt, tmp_path)
     path = cat.path_for("en", "app")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
-    with pytest.warns(UserWarning, match="comments are not preserved"):
-        cat.save("en", "app", {"key": "v"})
     import warnings
 
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        cat.save("en", "app", {"key": "v"})  # second save: silent
+        cat.save("en", "app", {"key": "new", "other": "x"})
+    assert "note" in path.read_text(encoding="utf-8")
+    assert cat.load("en", "app") == {"key": "new", "other": "x"}
 
 
 @pytest.mark.parametrize("fmt", sorted(FORMATS))

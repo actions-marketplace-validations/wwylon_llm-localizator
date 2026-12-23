@@ -19,7 +19,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from ..catalog import build_catalog
+from ..catalog import build_catalog, catalog_for
 from ..catalog.io import atomic_write_text, read_json
 from ..catalog.scores import ScoreStore
 from ..catalog.state import (
@@ -415,9 +415,7 @@ def _main_row(
     coverage chips; otherwise count source strings from the catalogue only.
     """
     if catalog is None:
-        catalog = build_catalog(
-            cfg.catalog_format, cfg.root, cfg.catalog_path, cfg.source_locale,
-        )
+        catalog = catalog_for(cfg)
     if status_rows is not None:
         source_strings = status_rows[0].total if status_rows else 0
         coverage = {r.locale: _pct(r.translated, r.total) for r in status_rows}
@@ -454,9 +452,7 @@ def list_branches(
     stays interactive; Sync and merge-preview fill the heavy fields.
     """
     if catalog is None:
-        catalog = build_catalog(
-            cfg.catalog_format, cfg.root, cfg.catalog_path, cfg.source_locale,
-        )
+        catalog = catalog_for(cfg)
     reg = BranchRegistry(cfg.state_root())
     data = reg.load()
     active = data.get("active")
@@ -574,9 +570,7 @@ def sync_from_git(cfg: ProjectConfig, *, base: str = "HEAD") -> dict[str, Any]:
         if path and path not in files:
             files.append(path)
 
-    catalog = build_catalog(
-        cfg.catalog_format, cfg.root, cfg.catalog_path, cfg.source_locale,
-    )
+    catalog = catalog_for(cfg)
     # Map changed files under the catalogue template to namespaces when possible.
     keys: list[dict[str, str]] = []
     catalog_hint = (cfg.catalog_path or "").replace("\\", "/")
@@ -661,9 +655,7 @@ def merge_preview(cfg: ProjectConfig, branch: str) -> dict[str, Any]:
     tracked_at = ((reg.load().get("branches") or {}).get(branch) or {}).get("tracked_at")
     main = StateStore(cfg.state_root())
     other = StateStore(bcfg.state_root())
-    catalog = build_catalog(
-        cfg.catalog_format, cfg.root, cfg.catalog_path, cfg.source_locale,
-    )
+    catalog = catalog_for(cfg)
     namespaces = set(cfg.namespaces_for(catalog))
     rows: list[dict[str, Any]] = []
     for locale in cfg.targets:

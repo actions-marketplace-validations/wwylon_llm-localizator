@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ..catalog import build_catalog
+from ..catalog import catalog_for
 from ..core.term_consistency import term_spreads
 from ..core.validate import glossary_violations
 from ..projects import ProjectConfig
@@ -18,9 +18,7 @@ def op_term_report(cfg: ProjectConfig, *, locales: list[str] | None = None) -> O
     ``data["gaps"]`` lists keys whose source uses a term with an approved rendering the
     translation lacks; ``data["spreads"]`` lists terms rendered more than one way.
     """
-    catalog = build_catalog(
-        cfg.catalog_format, cfg.root, cfg.catalog_path, cfg.source_locale,
-    )
+    catalog = catalog_for(cfg)
     glossary = effective_glossary_for(
         cfg.glossary_path,
         shared=list(getattr(cfg, "glossary_shared", []) or []),

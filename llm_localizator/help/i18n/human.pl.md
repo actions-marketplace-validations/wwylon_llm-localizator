@@ -70,6 +70,7 @@ llm-localizator approach <project> --set hybrid   # who writes the translations
 llm-localizator runtime install <project>         # plain JS apps: the shipped i18n.js ([web] runtime_path)
 # wire the UI: i18n.t('key') / data-i18n (agents follow `help agent` section 3)
 llm-localizator check-keys <project>              # every used key exists; en-XX current
+llm-localizator check-roundtrip <project>         # saving keeps everything in your message files
 llm-localizator translate <project>               # queued (tqdaemon); `tq status` to watch
 llm-localizator validate <project>                # catalogue checks
 llm-localizator validate <project> --changed-only # after a PR: only namespaces touching git changes
@@ -90,6 +91,12 @@ sposobu lokalizacji.
 - `missing`: kod używa klucza, którego brakuje w `en.json`; strona pokazuje surowy klucz.
 - `unused`: klucz w `en.json`, którego nic nie używa.
 - `stale en-XX`: uruchom `llm-localizator pseudo <project> --locale en-XX`.
+
+**`check-roundtrip`.** Zapis tłumaczenia musi zachować komentarze, kolejność i całą inną zawartość plików z tekstami.
+- `loses`: ten plik nie jest zapisywany, dopóki nie zdecydujesz. Inne pliki działają jak zwykle. Zmień plik albo
+  zaakceptuj stratę przez `[catalog] allow_lossy_writes = true`.
+- `info … kept but not translated`: format zawiera reguły, których narzędzie nie umie przetłumaczyć; zostają bez zmian.
+- `plural` (czeski, słowacki): starsza wersja zapisała złą formę liczby mnogiej. Przetłumacz te teksty ponownie.
 
 **`validate`.** Błędy blokują wydanie; ostrzeżenia warto przejrzeć.
 
@@ -150,7 +157,7 @@ Każdy wiersz przechodzi te same sprawdzenia co `set` i jest oznaczany jako edyc
 
 ```yaml
 - uses: actions/checkout@v4
-- uses: wwylon/llm-localizator/.github/actions/check@v0.4.0
+- uses: wwylon/llm-localizator/.github/actions/check@v0.6.13
   with:
     # fail-on-hardcoded: "true"
     # hardcoded-args: "--changed-only --format json"
@@ -161,7 +168,7 @@ Każdy wiersz przechodzi te same sprawdzenia co `set` i jest oznaczany jako edyc
 ```yaml
 repos:
   - repo: https://github.com/wwylon/llm-localizator
-    rev: v0.4.0
+    rev: v0.6.13
     hooks:
       - id: llm-localizator-validate
       # - id: llm-localizator-hardcoded   # --changed-only; needs git
@@ -176,6 +183,7 @@ llm-localizator validate <project> --changed-only   # only namespaces touching g
 llm-localizator agent-hardcoded <project> --changed-only --format json
 llm-localizator runtime check <project>   # the shipped i18n.js is current and unedited
 llm-localizator check-keys <project>      # no missing keys, en-XX not stale
+llm-localizator check-roundtrip <project> # 1 = saving would lose something in a message file
 ```
 
 Wszystkie parametry i przepływy dwutorowe: `docs/ci.md`. Krok CI, który ma tolerować
@@ -195,6 +203,9 @@ files only**).
   układu.
 - **Tekstów z serwera nie ma w Twoich katalogach.** Komunikaty API pojawiają się w raporcie
   jako *dynamic* i wymagają zmiany na serwerze.
+- **„… is not written: saving would lose …”** Zadanie pomija ten plik i kończy się kodem 1; pozostałe pliki są zapisywane.
+  Zobacz `check-roundtrip` w sekcji 4.
+- **Budżet chmury kończy się w trakcie zadania.** Gotowe teksty są zapisane; reszta czeka na następne uruchomienie.
 
 ## 7. Gdzie co jest
 

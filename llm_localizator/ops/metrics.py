@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from ..catalog import build_catalog
+from ..catalog import catalog_for
 from ..catalog.history import HistoryStore
 from ..pipeline.metrics import compute_locale_metrics, parse_since
 from ..projects import ProjectConfig
@@ -147,9 +147,7 @@ def op_metrics(cfg: ProjectConfig, req: MetricsRequest, *, catalog=None) -> OpRe
         return _why_low(cfg, req, locales)
     if req.models:
         return _model_report(cfg, locales, since)
-    cat = catalog or build_catalog(
-        cfg.catalog_format, cfg.root, cfg.catalog_path, cfg.source_locale,
-    )
+    cat = catalog or catalog_for(cfg)
     total = 0
     for ns in cfg.namespaces_for(cat):
         total += sum(

@@ -33,4 +33,6 @@ Catalogue formats (`[catalog] format`): `android-xml`.
 3. Fix by adding the string to `values/strings.xml` and replacing the call with `getString(R.string.key)`; then
    `llm-localizator adopt` to stamp the catalogue edit, `llm-localizator validate` to check placeholders (V02) and plurals (V03).
 4. Keep `%1$s`-style placeholders and `<plurals>` intact when you `llm-localizator set` a translation.
-5. Do not edit `values-<locale>/strings.xml` by hand except through `set`; hand edits need stamps.
+5. Colours, dimensions, `translatable="false"` and inline markup in the file are kept and never sent to a model. Wrapped text is read as Android shows it.
+   Script languages go to folders such as `values-b+zh+Hant`; delete an old `values-zh-rHANT` once the new folder exists.
+6. Do not edit `values-<locale>/strings.xml` by hand except through `set`; hand edits need stamps.

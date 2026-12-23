@@ -23,7 +23,7 @@ import threading
 from collections import Counter
 from typing import TYPE_CHECKING, Any
 
-from ..catalog import build_catalog, state_key
+from ..catalog import catalog_for, state_key
 from ..catalog.flags import FlagStore
 from ..catalog.history import HistoryStore
 from ..catalog.io import atomic_write_text
@@ -231,7 +231,7 @@ class _Run:
     def catalog(self):
         if self._catalog is None:
             c = self.cfg
-            self._catalog = build_catalog(c.catalog_format, c.root, c.catalog_path, c.source_locale)
+            self._catalog = catalog_for(c)
         return self._catalog
 
     @property

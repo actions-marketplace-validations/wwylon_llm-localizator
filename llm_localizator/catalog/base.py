@@ -13,15 +13,18 @@ a mechanical exercise, and ``tests/catalog/test_adapter_contract.py`` runs the
 shared save/load checks over all of them.
 
 ``save`` replaces one locale's content with the mapping it is given (callers
-pass the full merged dict). Adapters that rewrite the whole file cannot keep
-hand-written comments; they call :func:`warn_comments_lost` once per file.
+pass the full merged dict). Adapters change single entries in place
+(``splice.py``); one that has to render the whole file again calls
+:func:`warn_comments_lost`. A file that would lose content is refused (ADR-194).
 """
 
 from __future__ import annotations
 
 import abc
+import functools
 import os
 import re
+import threading
 import warnings
 from collections import OrderedDict
 from dataclasses import dataclass, field
@@ -29,6 +32,7 @@ from pathlib import Path
 
 _WALK_SKIP = frozenset({"node_modules", "__pycache__"})
 _CACHE_MAX = 256
+_INSIDE_SAVE = threading.local()
 
 __all__ = ["Message", "Catalog", "FlatMessages", "warn_comments_lost"]
 
@@ -113,6 +117,94 @@ class Catalog(abc.ABC):
             return
         if "/" in value or value in {".", ".."}:
             raise ValueError(f"invalid {label}: {value!r}")
+
+    # ---- refuse a write that would lose content (ADR-194) ------------------
+
+    #: False only for the temporary copy the check itself writes.
+    write_guard: bool = True
+    #: ``[catalog] allow_lossy_writes``: a person accepted the loss.
+    allow_lossy: bool = False
+    #: Files known to survive a save, by path and (mtime, size). Shared by all catalogues of the process.
+    _verified: dict[str, tuple[int, int]] = {}
+
+    def __init_subclass__(cls, **kwargs) -> None:
+        super().__init_subclass__(**kwargs)
+        save = cls.__dict__.get("save")
+        if save is None or getattr(save, "_guarded", False):
+            return
+
+        @functools.wraps(save)
+        def guarded(self, locale: str, namespace: str | None, messages: FlatMessages) -> None:
+            if not self.write_guard or getattr(_INSIDE_SAVE, "on", False):
+                save(self, locale, namespace, messages)
+                return
+            self._refuse_loss(locale, namespace)
+            _INSIDE_SAVE.on = True  # an adapter that calls another one is checked once
+            try:
+                save(self, locale, namespace, messages)
+            finally:
+                _INSIDE_SAVE.on = False
+            self._mark_verified(self.path_for(locale, namespace))
+
+        guarded._guarded = True  # type: ignore[attr-defined]
+        cls.save = guarded  # type: ignore[method-assign]
+
+    @staticmethod
+    def _stamp(path: Path) -> tuple[int, int] | None:
+        try:
+            st = path.stat()
+        except OSError:
+            return None
+        return st.st_mtime_ns, st.st_size
+
+    def _mark_verified(self, path: Path) -> None:
+        stamp = self._stamp(path)
+        if stamp is not None:
+            if len(Catalog._verified) > 4096:
+                Catalog._verified.clear()
+            Catalog._verified[str(path)] = stamp
+
+    def _refuse_loss(self, locale: str, namespace: str | None) -> None:
+        """Before the first write to a file: would a save drop anything the engine does not model?"""
+        from .roundtrip import LossyWriteError, lost_on_save
+
+        path = self.path_for(locale, namespace)
+        stamp = self._stamp(path)
+        if stamp is None or Catalog._verified.get(str(path)) == stamp:
+            return
+        try:
+            lost = lost_on_save(self, locale, namespace)
+        except (ValueError, OSError):
+            return  # unreadable: the save itself reports it better
+        if lost and not self.allow_lossy:
+            shown = "; ".join(item[:120] for item in lost[:3]) + (f"; and {len(lost) - 3} more" if len(lost) > 3 else "")
+            raise LossyWriteError(
+                f"{path} is not written: saving would lose {len(lost)} item(s) ({shown}). See "
+                "`llm-localizator check-roundtrip`. To accept the loss set [catalog] allow_lossy_writes = true"
+            )
+        self._mark_verified(path)
+
+    def refused(self, locale: str, namespace: str | None) -> str | None:
+        """Why this file will not be written, or ``None``. Lets a run skip it before it pays for a model."""
+        from .roundtrip import LossyWriteError
+
+        try:
+            if self.write_guard:
+                self._refuse_loss(locale, namespace)
+        except LossyWriteError as exc:
+            return str(exc)
+        return None
+
+    def _rewritten(self, path: Path, lost: list[str]) -> None:
+        """An adapter has to write the whole file again and *lost* (comments) would go: the same rule applies."""
+        from .roundtrip import LossyWriteError
+
+        if lost and not self.allow_lossy:
+            raise LossyWriteError(
+                f"{path} is not written: this change needs the whole file written again, which would lose "
+                f"{len(lost)} comment(s) ({'; '.join(item.strip()[:80] for item in lost[:3])}). "
+                "To accept the loss set [catalog] allow_lossy_writes = true"
+            )
 
     # ---- required of every adapter ----------------------------------------
 

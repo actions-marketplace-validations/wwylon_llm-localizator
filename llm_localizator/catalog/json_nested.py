@@ -15,7 +15,8 @@ import json
 from pathlib import Path
 
 from .base import Catalog, FlatMessages
-from .io import atomic_write_text, load_json_object
+from .io import load_json_object
+from .splice import write_like
 
 __all__ = ["JsonNestedCatalog", "flatten_messages", "unflatten_messages"]
 
@@ -32,19 +33,27 @@ def flatten_messages(d: dict, prefix: str = "") -> FlatMessages:
     return out
 
 
-def _opaque_leaves(d: dict, prefix: str = "") -> FlatMessages:
-    """Non-string, non-object leaves (numbers, lists, booleans, null) by dotted path.
+Trail = tuple[str, ...]
 
-    They are not translatable, but a save must not delete them.
+
+def _paths(d: dict, trail: Trail = ()) -> tuple[dict[str, Trail], dict[Trail, object]]:
+    """Where each text stands (a key may itself contain dots), and every value that is not a text.
+
+    Numbers, lists, booleans, null and empty objects are not translatable, but a save must not delete them.
     """
-    out: dict = {}
+    texts: dict[str, Trail] = {}
+    others: dict[Trail, object] = {}
     for k, v in d.items():
-        key = f"{prefix}.{k}" if prefix else k
-        if isinstance(v, dict):
-            out.update(_opaque_leaves(v, key))
-        elif not isinstance(v, str):
-            out[key] = v
-    return out
+        here = (*trail, k)
+        if isinstance(v, dict) and v:
+            inner_texts, inner_others = _paths(v, here)
+            texts.update(inner_texts)
+            others.update(inner_others)
+        elif isinstance(v, str):
+            texts[".".join(here)] = here
+        else:
+            others[here] = v
+    return texts, others
 
 
 _MAX_UNFLATTEN_DEPTH = 32
@@ -90,17 +99,16 @@ def unflatten_messages(flat: FlatMessages) -> dict:
     return root
 
 
-def _graft(tree: dict, dotted: str, value) -> None:
-    parts = dotted.split(".")
+def _graft(tree: dict, trail: Trail, value) -> None:
     cur = tree
-    for part in parts[:-1]:
+    for part in trail[:-1]:
         nxt = cur.setdefault(part, {})
         if not isinstance(nxt, dict):
-            raise ValueError(dotted)
+            raise ValueError(f"key {'.'.join(trail)!r} collides with scalar key {part!r}")
         cur = nxt
-    if parts[-1] in cur:
-        raise ValueError(dotted)
-    cur[parts[-1]] = value
+    if trail[-1] in cur:
+        raise ValueError(f"key {'.'.join(trail)!r} collides with nested key {trail[-1]!r}")
+    cur[trail[-1]] = value
 
 
 class JsonNestedCatalog(Catalog):
@@ -119,15 +127,25 @@ class JsonNestedCatalog(Catalog):
     def save(self, locale: str, namespace: str | None, messages: FlatMessages) -> None:
         path = self.path_for(locale, namespace)
         path.parent.mkdir(parents=True, exist_ok=True)
-        tree = unflatten_messages(messages)
+        shape: dict[str, Trail] = {}
+        others: dict[Trail, object] = {}
+        # The source gives the shape of new keys; the file itself wins.
+        source = self.path_for(self.source_locale, namespace)
+        if source != path and source.exists():
+            shape = _paths(load_json_object(source))[0]
         if path.exists():
-            for dotted, value in _opaque_leaves(load_json_object(path)).items():
-                if dotted in messages:
-                    continue
-                try:
-                    _graft(tree, dotted, value)
-                except ValueError:
-                    continue  # a translatable key now owns this path
-        payload = json.dumps(tree, ensure_ascii=False, indent=2)
-        atomic_write_text(path, payload + "\n")
+            texts, others = _paths(load_json_object(path))
+            shape.update(texts)
+        dotted = {k: shape[k] for k in messages if any("." in part for part in shape.get(k, ()))}
+        tree = unflatten_messages({k: v for k, v in messages.items() if k not in dotted})
+        for key, trail in dotted.items():
+            _graft(tree, trail, messages[key])
+        for trail, value in others.items():
+            if ".".join(trail) in messages:
+                continue
+            try:
+                _graft(tree, trail, value)
+            except ValueError:
+                continue  # a translatable key now owns this path
+        write_like(path, json.dumps(tree, ensure_ascii=False, indent=2) + "\n")
         self._bust_cache(path)

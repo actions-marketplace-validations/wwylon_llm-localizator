@@ -41,7 +41,7 @@ CODE_TOPICS: dict[str, tuple[str, tuple[str, ...], tuple[str, ...], str | None]]
     "ruby": ("Ruby and Rails", ("ruby", "erb"), ("yaml",), "ruby"),
     "go": ("Go (html/template, templ, go-i18n)", ("go", "gotmpl", "templ"), ("go-i18n", "json-flat"), "go"),
     "rust": ("Rust (CLI, Tauri, Yew, Leptos)", ("rust",), ("po",), "rust"),
-    "cpp-qt": ("C and C++ (Qt, wxWidgets, GTK)", ("cpp", "xmlui"), ("po", "xliff"), "cpp"),
+    "cpp-qt": ("C and C++ (Qt, wxWidgets, GTK)", ("cpp", "xmlui"), ("qt-ts", "po", "xliff"), "cpp"),
     "templates": ("Template engines (Jinja, ERB, Handlebars, Razor, Freemarker)",
                   ("jinja", "erb", "handlebars", "gotmpl", "razor", "freemarker"), ("po", "json-flat"), None),
 }

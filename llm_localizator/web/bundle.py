@@ -7,7 +7,7 @@ import json
 from datetime import datetime, timezone
 from typing import Any
 
-from ..catalog import build_catalog
+from ..catalog import catalog_for
 from ..projects import ProjectConfig
 
 from .api_messages import err_payload
@@ -32,13 +32,9 @@ def bundle_payload(
     allowed = {cfg.source_locale, *(getattr(cfg, "targets", None) or [])}
     if loc not in allowed:
         return err_payload("api_err_unknown_locale_x", name=loc)
-    if namespace and namespace not in set(build_catalog(
-        cfg.catalog_format, cfg.root, cfg.catalog_path, cfg.source_locale,
-    ).namespaces()):
+    if namespace and namespace not in set(catalog_for(cfg).namespaces()):
         return err_payload("api_err_unknown_namespace_x", name=namespace)
-    catalog = build_catalog(
-        cfg.catalog_format, cfg.root, cfg.catalog_path, cfg.source_locale,
-    )
+    catalog = catalog_for(cfg)
     namespaces = [namespace] if namespace else list(catalog.namespaces())
     messages: dict[str, dict[str, str]] = {}
     ok = None

@@ -88,6 +88,8 @@ class LocaleProfile:
     plural_categories: tuple[str, ...] = ("one", "other")
     plural_example: str | None = None
     gettext_plural_forms: str | None = None
+    #: Categories of msgstr[0..2] in files that declare three forms although whole numbers up to 999 need two.
+    gettext_three_slots: tuple[str, ...] = ()
     # Length and layout.
     expansion_band: tuple[float, float] | None = None
     hyphenate: bool = False

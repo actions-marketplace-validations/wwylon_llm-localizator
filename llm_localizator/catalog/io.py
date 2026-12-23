@@ -165,7 +165,7 @@ else:
         fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
 
 
-def atomic_write_text(path: Path, text: str) -> None:
+def atomic_write_text(path: Path, text: str, *, encoding: str = "utf-8") -> None:
     """Replace *path* atomically after writing the complete payload."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -177,7 +177,7 @@ def atomic_write_text(path: Path, text: str) -> None:
             mode = 0o644
     fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
     try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
+        with os.fdopen(fd, "w", encoding=encoding, newline="") as handle:
             handle.write(text)
             handle.flush()
             if os.environ.get("LLM_LOCALIZE_FSYNC", "").strip() not in ("", "0"):

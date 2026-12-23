@@ -7,7 +7,7 @@ from collections.abc import Callable
 from datetime import datetime, timezone
 from typing import Any
 
-from ..catalog import ScoreStore, build_catalog
+from ..catalog import ScoreStore, catalog_for
 from ..catalog.io import atomic_write_json
 from ..catalog.state import state_key
 from ..core.icu import extract_plural_categories
@@ -103,9 +103,7 @@ def op_hard_keys(
         if report is not None:
             report(msg)
 
-    catalog = build_catalog(
-        cfg.catalog_format, cfg.root, cfg.catalog_path, cfg.source_locale,
-    )
+    catalog = catalog_for(cfg)
     scores = ScoreStore(cfg.scores_root())
     locales = cfg.resolve_locales(req.locales)
     namespaces = resolve_namespaces(req.namespace, req.namespaces) or cfg.namespaces_for(catalog)

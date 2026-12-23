@@ -13,13 +13,14 @@ Hugo accepts three shapes per message id::
     translation = "Old style"         # Hugo < 0.60 form
 
 Like ``go-i18n``, a plural table is handed to the pipeline as a JSON string of its forms so the layers above treat
-it as one opaque message; a table with only ``other`` is a plain string. On save, fields this adapter does not
-model (``description``, ``hash``) and the order of existing ids are kept. Comments are not kept: the file is
-rewritten, plain strings first (TOML needs them before any table).
+it as one opaque message; a table with only ``other`` is a plain string. Saving changes only the entries whose text
+changed: comments, order and fields this adapter does not model (``description``, ``hash``) stay. New plain strings
+go before the first table, as TOML needs.
 """
 
 from __future__ import annotations
 
+import re
 import tomllib
 from pathlib import Path
 
@@ -27,7 +28,7 @@ import tomlkit
 
 from .base import Catalog, FlatMessages
 from .go_i18n import _PLURAL_KEYS, _load_translation, _save_translation
-from .io import atomic_write_text
+from .splice import newline_of, read_source, write_source
 
 __all__ = ["HugoTomlCatalog"]
 
@@ -61,7 +62,7 @@ class HugoTomlCatalog(Catalog):
         if not path.exists():
             return {}
         try:
-            raw = tomllib.loads(path.read_text(encoding="utf-8-sig"))
+            raw = tomllib.loads(read_source(path)[0])
         except tomllib.TOMLDecodeError as exc:
             raise ValueError(f"{path} is not valid TOML: {exc}") from exc
         out: FlatMessages = {}
@@ -74,35 +75,52 @@ class HugoTomlCatalog(Catalog):
     def save(self, locale: str, namespace: str | None, messages: FlatMessages) -> None:
         path = self.path_for(locale, namespace)
         path.parent.mkdir(parents=True, exist_ok=True)
-        old = tomlkit.parse(path.read_text(encoding="utf-8-sig")) if path.exists() else tomlkit.document()
-        doc = tomlkit.document()
-        order = [k for k in old if k in messages] + sorted(k for k in messages if k not in old)
-        # Plain strings must come before any table in TOML.
-        plain = [k for k in order if not isinstance(_save_translation(messages[k]), dict)
-                 and not isinstance(old.get(k), dict)]
-        tables = [k for k in order if k not in plain]
-        for key in plain:
-            doc[key] = messages[key]
-        for key in tables:
-            doc[key] = self._table(old.get(key), messages[key])
-        atomic_write_text(path, tomlkit.dumps(doc))
+        text, encoding = read_source(path) if path.exists() else ("", "utf-8")
+        if text:
+            self._parse(path)  # raises on a file we cannot read
+        doc = tomlkit.parse(text)
+        for key in list(doc):
+            current = _entry_text(doc[key])
+            if current is not None and key not in messages:
+                doc.remove(key)
+        for key in [k for k in doc if k in messages] + sorted(k for k in messages if k not in doc):
+            old, value = doc.get(key), messages[key]
+            if old is not None and _entry_text(old) == value:
+                continue
+            new = _save_translation(value)
+            if isinstance(old, dict):
+                self._change_table(old, new)
+            elif isinstance(new, dict):
+                if old is not None:
+                    doc.remove(key)
+                doc.append(key, self._table(new))
+            else:
+                doc[key] = new
+        out = tomlkit.dumps(doc)
+        if newline_of(text) == "\r\n":
+            out = re.sub(r"(?<!\r)\n", "\r\n", out)
+        read_back = {k: v for k, v in ((k, _entry_text(v)) for k, v in tomllib.loads(out).items()) if v is not None}
+        if read_back != messages:
+            raise ValueError(f"{path}: the change does not survive a round trip through TOML; the file is not written")
+        write_source(path, out, encoding)
         self._bust_cache(path)
 
     @staticmethod
-    def _table(old, value: str):
-        new = _save_translation(value)
-        if isinstance(old, dict) and _entry_text(old) == value:
-            return old
+    def _table(forms: dict):
         table = tomlkit.table()
-        extra = {k: v for k, v in (old or {}).items() if k not in _PLURAL_KEYS and k != "translation"} \
-            if isinstance(old, dict) else {}
-        if isinstance(old, dict) and "translation" in old and not isinstance(new, dict):
-            table["translation"] = new
-        else:
-            forms = new if isinstance(new, dict) else {"other": new}
-            for k in ("zero", "one", "two", "few", "many", "other"):
-                if k in forms:
-                    table[k] = forms[k]
-        for k, v in extra.items():
-            table[k] = v
+        for k in ("zero", "one", "two", "few", "many", "other"):
+            if k in forms:
+                table[k] = forms[k]
         return table
+
+    @staticmethod
+    def _change_table(old, new) -> None:
+        if "translation" in old:
+            old["translation"] = new
+            return
+        forms = new if isinstance(new, dict) else {"other": new}
+        for k in [k for k in old if k in _PLURAL_KEYS and k not in forms]:
+            old.remove(k)
+        for k, text in forms.items():
+            if old.get(k) != text:
+                old[k] = text

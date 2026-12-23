@@ -27,6 +27,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 from ..core.hash import src_hash, structure_signature
+from ..core.plurals import older_plural_reading
 from ._locale_json_store import LocaleJsonStore
 from .provenance import PROVIDER_CLOUD, PROVIDER_LOCAL, normalize_provider, provider_of
 
@@ -206,6 +207,25 @@ def is_protected(entry: dict | None) -> bool:
     return is_verified(entry) and entry.get(AGENT_SELF_STAMP) != entry.get("verified_by")
 
 
+#: Text as read now -> hashes of the same file content as an older version read it (code health A10, A12).
+_OLDER_READINGS: dict[str, set[str]] = {}
+
+
+def note_older_reading(text: str, older: str) -> None:
+    """An adapter reads *text* where an earlier version read *older*: records of either stay valid."""
+    if text != older:
+        _OLDER_READINGS.setdefault(src_hash(text), set()).add(src_hash(older))
+
+
+def same_text(recorded: object, text: str) -> bool:
+    """Whether a recorded hash belongs to *text*, also when an older version read the same content differently."""
+    digest = src_hash(text)
+    if recorded == digest:
+        return True
+    return isinstance(recorded, str) and (
+        recorded in _OLDER_READINGS.get(digest, ()) or recorded == src_hash(older_plural_reading(text)))
+
+
 def needs_translation(
     source_value: str,
     entry: dict | None,
@@ -225,7 +245,7 @@ def needs_translation(
     """
     if entry is None or force:
         return True
-    if entry.get("src_sha") != src_hash(source_value):
+    if not same_text(entry.get("src_sha"), source_value):
         return True
     current = context_fingerprint(note, screen, max_chars)
     if current is not None:

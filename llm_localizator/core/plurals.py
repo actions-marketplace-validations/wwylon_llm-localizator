@@ -25,6 +25,7 @@ import re
 from .cldr import required_plural_categories
 from .locales import profile
 from .icu import top_level_brace_spans
+from .plural import plural_category
 
 __all__ = [
     "PluralSet",
@@ -34,6 +35,9 @@ __all__ = [
     "fill_catchall_categories",
     "gettext_plural_forms",
     "ANDROID_QUANTITIES",
+    "hash_to_format",
+    "format_to_hash",
+    "older_plural_reading",
 ]
 
 # CLDR order used for gettext slot assignment. gettext indexes plural forms by
@@ -203,8 +207,14 @@ def gettext_slot_order(locale: str, nplurals: int | None = None) -> list[str]:
     order = [c for c in _CLDR_ORDER if c in categories]
     if nplurals is None:
         return order
+    if nplurals == 3 and profile(locale).gettext_three_slots:
+        return list(profile(locale).gettext_three_slots)
     if len(order) > nplurals:
-        return order[:nplurals]
+        # gettext rules see whole numbers only, so a category used for fractions has no slot: "other" in Polish,
+        # but "many" in Czech and Slovak (code health C9).
+        whole = {plural_category(locale, n) for n in range(1000)}
+        used = [c for c in order if c in whole] or order
+        return used if len(used) <= nplurals else [*used[: nplurals - 1], used[-1]]
     extras = [f"other_{j}" for j in range(2, nplurals - len(order) + 2)]
     return order + extras
 
@@ -255,15 +265,62 @@ def nplurals_from_header(plural_forms: str | None) -> int | None:
     return int(m.group(1)) if m else None
 
 
+def format_to_hash(text: str, fmt: str) -> str:
+    """The number *fmt* (``%d``, ``%n``) as ICU ``#``; a literal ``#`` is quoted, or it would become a number (A12).
+
+    Quotes next to a ``#`` are doubled, as ICU writes them, where they would be read as such a quote.
+    """
+    number = re.escape(fmt)
+
+    def one(m: re.Match) -> str:
+        run = m.group(0)
+        plain = run.replace(fmt, "#")
+        if "#" not in run.replace(fmt, "") and hash_to_format(plain, fmt) == run:
+            return plain
+        parts = re.findall(f"{number}|#(?:'*#)*|'", run)
+        return "".join(
+            "#" if part == fmt else "''" if part == "'" else "'" + part.replace("'", "''") + "'" for part in parts)
+
+    return re.sub(f"'*(?:{number}|#)(?:'|{number}|#)*", one, text)
+
+
+def hash_to_format(text: str, fmt: str) -> str:
+    """Inverse of :func:`format_to_hash`."""
+
+    def one(m: re.Match) -> str:
+        run, out, quoted, pos = m.group(0), "", False, 0
+        while pos < len(run):
+            if run.startswith("''", pos):
+                out, pos = out + "'", pos + 2
+                continue
+            if run[pos] == "'":
+                if not quoted and run[pos + 1: pos + 2] != "#":
+                    break
+                quoted = not quoted
+            else:
+                out += "#" if quoted else fmt
+            pos += 1
+        if quoted or pos < len(run):
+            return run.replace("#", fmt)  # a plain apostrophe beside the number
+        return out
+
+    return re.sub("'*#['#]*", one, text)
+
+
+def older_plural_reading(text: str) -> str:
+    """How a version before 0.6.13 read this plural: every number and every literal ``#`` was a bare ``#``."""
+    return hash_to_format(text, "\x00").replace("\x00", "#") if "'#" in text or "#'" in text else text
+
+
 def icu_placeholder_to_printf(text: str, variable: str) -> str:
     """Rewrite ICU ``#`` and ``{var}`` into gettext-friendly ``%(var)s``.
 
     gettext has no ``#`` concept; Python-style named interpolation is the
     convention that survives round-tripping and is what most tooling expects.
     """
-    return text.replace("#", f"%({variable})s")
+    return hash_to_format(text, f"%({variable})s")
 
 
 def printf_placeholder_to_icu(text: str, variable: str) -> str:
     """Inverse of :func:`icu_placeholder_to_printf`."""
-    return text.replace(f"%({variable})s", "#")
+    return format_to_hash(text, f"%({variable})s")

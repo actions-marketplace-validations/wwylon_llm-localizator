@@ -25,7 +25,8 @@ import json
 from pathlib import Path
 
 from .base import Catalog, FlatMessages
-from .io import atomic_write_text, load_json_object
+from .io import load_json_object
+from .splice import write_like
 
 __all__ = ["MultilangJsonCatalog"]
 
@@ -143,29 +144,33 @@ class MultilangJsonCatalog(Catalog):
             raw: dict = read_json(path)
         else:
             raw = {}
-        # Find the first dict-of-dicts section to write into, or create "terms"
-        target_section: dict | None = None
-        for top_key, top_val in raw.items():
-            if isinstance(top_val, dict) and any(isinstance(v, dict) for v in top_val.values()):
-                target_section = top_val
-                break
-        if target_section is None:
-            # Flat structure or empty file: write directly at top level
-            target_section = raw
-        keep = set(messages)
-        for term in list(target_section):
-            entry = target_section.get(term)
-            if term not in keep and isinstance(entry, dict):
+        # Every table of terms in the file; a term is written where it already stands.
+        sections = [v for v in raw.values() if isinstance(v, dict) and any(isinstance(x, dict) for x in v.values())]
+        flat = [k for k, v in raw.items() if isinstance(v, dict) and not any(isinstance(x, dict) for x in v.values())]
+
+        def homes(term: str) -> list[dict]:
+            found = [s[term] for s in sections if isinstance(s.get(term), dict)]
+            return [*found, raw[term]] if term in flat else found
+
+        for table in (*sections, raw):
+            for term in list(table):
+                entry = table[term]
+                if (term in messages or not isinstance(entry, dict) or not isinstance(entry.get(locale), str)
+                        or (table is raw and term not in flat)):
+                    continue
                 # Remove only this locale's value; preserve other locales' data.
-                entry.pop(locale, None)
+                del entry[locale]
                 if not entry:
-                    del target_section[term]
+                    del table[term]
         for term, translation in messages.items():
-            entry = target_section.setdefault(term, {})
-            if isinstance(entry, dict):
-                entry[locale] = translation
+            entries = homes(term)
+            if entries:
+                named = [e for e in entries if locale in e] or [e for e in entries if self.source_locale in e]
+                (named or entries)[-1][locale] = translation
+            else:
+                (sections[0] if sections else raw)[term] = {locale: translation}
         payload = json.dumps(raw, ensure_ascii=False, indent=2)
-        atomic_write_text(path, payload + "\n")
+        write_like(path, payload + "\n")
         self._bust_cache(path)
 
     # ---- locales_present ----------------------------------------------------

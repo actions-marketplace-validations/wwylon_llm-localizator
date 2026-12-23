@@ -29,4 +29,5 @@ Catalogue formats (`[catalog] format`): `xcstrings`, `ios-strings`, `ios-strings
 2. Skip `#Preview` blocks, enum raw values, accessibility identifiers and logging; the scanner already does.
 3. Fix by adding a catalogue entry and using `String(localized:)`; run `llm-localizator adopt`, then `llm-localizator validate`.
 4. Keep format specifiers (`%@`, `%lld`, `%1$@`) exactly as in the source when you `llm-localizator set` a translation (V02).
-5. An `.xcstrings` file holds every locale; edit through `set` so stamps and states stay correct.
+5. In `.stringsdict`, entries with several or nested rules are kept but not translated; `llm-localizator check-roundtrip` names them.
+6. An `.xcstrings` file holds every locale; edit through `set` so stamps and states stay correct.

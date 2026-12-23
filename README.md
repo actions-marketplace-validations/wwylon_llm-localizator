@@ -170,7 +170,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: wwylon/llm-localizator@v0.6.12
+      - uses: wwylon/llm-localizator@v0.6.13
 ```
 
 The repository needs a `.llm-localize.toml` (`llm-localizator init`). The job fails on catalogue errors and
@@ -201,6 +201,8 @@ and a monthly budget. See [docs/providers.md](docs/providers.md).
 JSON (nested and flat: i18next, next-intl, react-intl, vue-i18n), YAML (Rails), gettext `.po`,
 Flutter `.arb`, Android XML, iOS `.strings` / `.stringsdict` / `.xcstrings`, XLIFF, `.resx`,
 Java `.properties`, Qt `.ts`, Laravel and PHP arrays, go-i18n, Chrome extension messages and CSV.
+Saving changes only the texts: comments, order and unknown parts of your files stay, and a file that would
+lose something is not written (`llm-localizator check-roundtrip`).
 ICU is the interchange model, so validation and prompts see one shape whatever is on disk:
 [docs/catalog-adapters.md](docs/catalog-adapters.md).
 

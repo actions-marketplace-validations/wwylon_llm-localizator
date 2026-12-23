@@ -121,10 +121,11 @@ def test_o7_letters_that_change_length_do_not_shift_the_replacement(project_root
 
 @pytest.mark.parametrize("code,state", [(0, "done"), (1, "failed"), (3, "failed"), (2, "pending"), (64, "pending"),
                                         (-1073741510, "pending")])
-def test_c15_only_a_clear_answer_settles_a_job(code, state) -> None:
-    from llm_localizator.projects.taskqueue import task_state
+def test_c15_only_a_clear_answer_settles_a_job(code, state, monkeypatch) -> None:
+    from llm_localizator.projects import taskqueue
 
-    got = task_state(["t1"], runner=lambda cmd, **_k: SimpleNamespace(returncode=code, stdout="", stderr=""))
+    monkeypatch.setattr(taskqueue, "_tq_command", lambda: ["tq"])  # also where tq is not installed
+    got = taskqueue.task_state(["t1"], runner=lambda cmd, **_k: SimpleNamespace(returncode=code, stdout="", stderr=""))
     assert got == state
 
 

@@ -6,6 +6,41 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.6.13] - 2026-12-23
+
+### Added
+
+- **`check-roundtrip`** shows whether saving keeps everything in your message files. It is read-only and also runs in `doctor`.
+- **A file is not written when saving would lose something.** The message names what would be lost; other files work as
+  usual. `[catalog] allow_lossy_writes = true` allows it.
+
+### Fixed
+
+- **Comments, order and unknown parts stay.** Saving `.properties`, `.strings`, `.stringsdict`, `strings.xml`, PHP, YAML,
+  TOML, CSV, `.resx`, XLIFF and Qt `.ts` files changes only the texts that changed. The encoding mark and Windows line ends stay too.
+- **`.resx`, XLIFF, Qt:** an entry repeated in a comment no longer destroys the real one. The same XLIFF id in two `<file>`s, and
+  Qt messages that differ only in their id, are now separate texts. Untranslated Qt messages stay unfinished instead of becoming English.
+- **YAML:** lists, numbers and `true`/`false` are no longer deleted, and the keys `yes` and `no` keep their names.
+- **Android:** colours and other resources stay, wrapped texts have no hard line breaks, double spaces and emoji
+  escapes work, and `zh-Hant` is written to `values-b+zh+Hant`. Texts in the old `values-zh-rHANT` folder are read
+  until the new one exists; then you can delete the old folder.
+- **`.stringsdict`:** entries with several or nested rules are kept (and not translated) instead of stopping the whole file. A new
+  language gets the number type of the source.
+- **Czech and Slovak plurals in `.po` and Qt files:** the third form is now the one for 5 and more, not the one for
+  fractions. **Files written by earlier versions may hold the wrong form.** `check-roundtrip` finds them where the edit history still
+  has the original text; translate those texts again.
+- **Spanish, French, Italian and Portuguese `.po` files with three plural forms** no longer lose one of them.
+- **Smaller losses:** a literal `#` in a plural stays a `#`; Chrome's `$1` is not doubled; ARB keeps every `@@` attribute; JSON keeps
+  keys with dots; a CSV row without a translation keeps its other languages; a CSV without a `key` column is refused instead of emptied.
+- **Plural texts of several lines** are translated whole, and a stray brace from the model no longer leaves English in the text.
+- Wrapped Android texts and plurals with a literal `#` are read differently now. Their translations stay valid: they are not
+  marked as outdated and not translated again. Qt and XLIFF texts with repeated ids have new keys; their existing translations stay.
+- **A translation run skips a file it may not write** before it pays for a model, writes the others, and ends with exit code 1.
+
+### Security
+
+- `transformers` (only used with the optional `embeddings` extra) is locked to 5.27.1, which fixes a high-severity advisory.
+
 ## [0.6.12] - 2026-12-22
 
 ### Fixed

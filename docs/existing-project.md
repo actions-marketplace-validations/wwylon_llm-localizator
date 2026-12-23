@@ -12,14 +12,15 @@ source text it matches. `translate` handles that safely:
 - A key with a target value and no state record is **left as is**. The run says
   `left as is: pl 1834 existing translation(s) with no state record; run adopt to record
   them, or --force / --keys to retranslate`.
-- `status` and `agent-backlog` list these keys with the reason `no_state`.
+- `status --missing` lists these keys as `unrecorded`; `agent-backlog` gives the reason `no_state`.
 
 Nothing is overwritten unless you pass `--force` or name the keys with `--keys`.
 
 ## Steps
 
-1. **Look first.**
+1. **Look first.** `check-roundtrip` shows whether saving keeps the comments and other content of your files.
    ```bash
+   llm-localizator check-roundtrip myapp
    llm-localizator status myapp --missing
    llm-localizator adopt myapp --locales pl --dry-run
    ```

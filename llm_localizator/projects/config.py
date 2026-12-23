@@ -143,6 +143,7 @@ class ProjectConfig:
 
     catalog_format: str = "json-nested"
     catalog_standard: str = "icu"
+    allow_lossy_writes: bool = False  # ADR-194
     catalog_path: str = "messages/{locale}/{namespace}.json"
     namespaces: str | list[str] = "*"
     skip_keys: set[str] = field(default_factory=set)

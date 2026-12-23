@@ -16,7 +16,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from typing import Iterator
 
-from ..catalog import build_catalog
+from ..catalog import catalog_for
 from ..catalog.budget import BudgetStore, active_hold
 from ..catalog.cloud_cost import CLOUD_KINDS, paying_cloud_kind, quote_locale
 from ..catalog.pricing import PricingError
@@ -94,9 +94,7 @@ def _existing_texts(
     cfg: ProjectConfig, locale: str, namespaces: list[str] | None,
     keys: list[str] | None,
 ) -> list[str]:
-    catalog = build_catalog(
-        cfg.catalog_format, cfg.root, cfg.catalog_path, cfg.source_locale,
-    )
+    catalog = catalog_for(cfg)
     wanted = set(keys) if keys else None
     out: list[str] = []
     for ns in namespaces or cfg.namespaces_for(catalog):

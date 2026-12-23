@@ -25,7 +25,8 @@ import json
 from pathlib import Path
 
 from .base import FlatMessages, Message
-from .io import atomic_write_text, read_json
+from .io import read_json
+from .splice import write_like
 from .ios_stringsdict import _find_plural_block, _split_branches
 from .multilang_json import MultilangJsonCatalog
 
@@ -187,7 +188,7 @@ class XcstringsCatalog(MultilangJsonCatalog):
             locs[locale] = _text_to_loc(text, old)
         raw["strings"] = dict(sorted(strings.items()))
         payload = json.dumps(raw, ensure_ascii=False, indent=2, separators=(",", " : "))
-        atomic_write_text(path, payload + "\n")
+        write_like(path, payload + "\n")
         self._bust_cache(path)
 
     def locales_present(self) -> list[str]:

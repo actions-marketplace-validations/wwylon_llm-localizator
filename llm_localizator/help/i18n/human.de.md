@@ -72,6 +72,7 @@ llm-localizator approach <project> --set hybrid   # who writes the translations
 llm-localizator runtime install <project>         # plain JS apps: the shipped i18n.js ([web] runtime_path)
 # wire the UI: i18n.t('key') / data-i18n (agents follow `help agent` section 3)
 llm-localizator check-keys <project>              # every used key exists; en-XX current
+llm-localizator check-roundtrip <project>         # saving keeps everything in your message files
 llm-localizator translate <project>               # queued (tqdaemon); `tq status` to watch
 llm-localizator validate <project>                # catalogue checks
 llm-localizator validate <project> --changed-only # after a PR: only namespaces touching git changes
@@ -91,6 +92,12 @@ llm-localizator review-risk <project> --locale pl # the translations to read fir
 - `missing`: Der Code verwendet einen Schlüssel, der in `en.json` fehlt; die Seite zeigt den rohen Schlüssel.
 - `unused`: ein Schlüssel in `en.json`, den nichts verwendet.
 - `stale en-XX`: Führen Sie `llm-localizator pseudo <project> --locale en-XX` aus.
+
+**`check-roundtrip`.** Beim Speichern einer Übersetzung müssen Kommentare, Reihenfolge und alle anderen Inhalte Ihrer Sprachdateien erhalten bleiben.
+- `loses`: Diese Datei wird nicht geschrieben, bis Sie entscheiden. Andere Dateien funktionieren wie gewohnt. Ändern Sie
+  die Datei oder akzeptieren Sie den Verlust mit `[catalog] allow_lossy_writes = true`.
+- `info … kept but not translated`: Das Format enthält Regeln, die das Werkzeug nicht übersetzen kann; sie bleiben unverändert.
+- `plural` (Tschechisch, Slowakisch): Eine ältere Version hat die falsche Pluralform gespeichert. Übersetzen Sie diese Texte neu.
 
 **`validate`.** Fehler blockieren die Auslieferung; Warnungen sind einen Blick wert.
 
@@ -153,7 +160,7 @@ gekennzeichnet.
 
 ```yaml
 - uses: actions/checkout@v4
-- uses: wwylon/llm-localizator/.github/actions/check@v0.4.0
+- uses: wwylon/llm-localizator/.github/actions/check@v0.6.13
   with:
     # fail-on-hardcoded: "true"
     # hardcoded-args: "--changed-only --format json"
@@ -164,7 +171,7 @@ gekennzeichnet.
 ```yaml
 repos:
   - repo: https://github.com/wwylon/llm-localizator
-    rev: v0.4.0
+    rev: v0.6.13
     hooks:
       - id: llm-localizator-validate
       # - id: llm-localizator-hardcoded   # --changed-only; needs git
@@ -180,6 +187,7 @@ llm-localizator validate <project> --changed-only   # only namespaces touching g
 llm-localizator agent-hardcoded <project> --changed-only --format json
 llm-localizator runtime check <project>   # the shipped i18n.js is current and unedited
 llm-localizator check-keys <project>      # no missing keys, en-XX not stale
+llm-localizator check-roundtrip <project> # 1 = saving would lose something in a message file
 ```
 
 Alle Eingaben und zweispurige Abläufe: `docs/ci.md`. Ein CI-Schritt, der Warnungen dulden
@@ -200,6 +208,9 @@ agent-hardcoded (**Changed only**, **Since**, **Paths**) und unter Hardcoded str
   der Layoutprüfung.
 - **Servertexte stehen nicht in Ihren Katalogen.** API-Meldungen erscheinen im Crawl-Bericht
   als *dynamic* und erfordern eine Änderung auf dem Server.
+- **„… is not written: saving would lose …“** Ein Lauf überspringt diese Datei und endet mit Exit-Code 1; die anderen
+  Dateien werden geschrieben. Siehe `check-roundtrip` in Abschnitt 4.
+- **Das Cloud-Budget ist während eines Laufs aufgebraucht.** Fertige Texte sind gespeichert; der Rest wartet auf den nächsten Lauf.
 
 ## 7. Wo was liegt
 

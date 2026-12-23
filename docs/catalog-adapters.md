@@ -103,6 +103,10 @@ through no fault of the translation. So on load, the last slot — gettext's
 catch-all, the branch its expression falls through to — is copied into any
 required category with no slot of its own.
 
+Czech and Slovak are the other way round: `many` is for fractions, so the three slots are
+`one/few/other`. Spanish, French, Italian and Portuguese files with three slots use
+`one/many/other`, where `many` is for millions.
+
 The consequence, stated plainly: **ICU → po → ICU is lossy.** A distinct `other`
 branch collapses into the catch-all text. That is a limit of the format, not
 something an adapter can fix. If you need `other` to differ, gettext cannot
@@ -117,8 +121,16 @@ untouched — they are not ICU placeholders.
 
 ## Round-trip safety
 
-**A write must never destroy a translator's work.** Adapters for formats
-carrying content we do not model read the existing file and merge into it.
+**A write must never destroy a translator's work.** Adapters change single entries
+inside the existing text, so comments, order, unknown parts, the encoding mark and
+line ends stay.
+
+**A file that would lose something is not written** (ADR-194). Before the first write
+to a file, the engine saves it into a temporary copy and compares the two. On a loss
+that file is refused with a list of what would be gone; other files work as usual.
+A translation run skips it before it calls a model and ends with exit code 1.
+`llm-localizator check-roundtrip` runs the same check without writing.
+`[catalog] allow_lossy_writes = true` accepts the loss.
 
 - **gettext** preserves `#` translator comments, `#.` extracted comments, `#:`
   source references, and obsolete `#~` entries. The `fuzzy` flag is cleared on
@@ -147,14 +159,22 @@ carrying content we do not model read the existing file and merge into it.
 - **Android `<string-array>`.** Each item is the flat key `name[i]`; a missing
   index is written as an empty item so later positions do not shift.
 - **`.xcstrings` shapes.** A key without a source-language localization uses the key as its source text, like Xcode. Device or width variations, substitutions and `shouldTranslate: false` entries are skipped on load and left untouched on save; `comment` is the note; the `state` of values you did not change is kept. Plural text outside the plural block is copied into every category.
-- **`.stringsdict` shapes.** Only one `%#@var@` plural per key flattens to ICU;
-  anything else raises instead of being flattened lossily.
+- **`.stringsdict` shapes.** Only one `%#@var@` plural per key flattens to ICU.
+  Entries with several or nested rules are kept as they are and not translated;
+  `check-roundtrip` names them.
 - **PHP arrays.** A tokenizer reads `[...]` and `array(...)`, several pairs per
   line, comments and `.` concatenation. Values it cannot read (function calls,
   constants, heredoc) make load and save raise rather than drop entries.
 - **gettext wrapping.** `render_po(entries, width=79)` wraps long strings the way
   `msgmerge` does; the adapter default stays unwrapped.
-- **Locale qualifiers.** Android writes `pt-BR` as `values-pt-rBR`; the
+- **Repeated ids.** Qt messages that differ only in their `id`, and the same XLIFF id in
+  several `<file>`s, get longer keys (joined with `\x04`). All other keys are unchanged.
+- **Literal `#`.** In a plural, a `#` that is not the number is `'#'` in ICU; quotes directly beside a
+  `#` are doubled where they could be read as such a quote.
+- **Changed readings.** Translations recorded by a version that read the same file differently stay valid
+  (`note_older_reading` in `catalog/state.py`).
+- **Locale qualifiers.** Android writes `pt-BR` as `values-pt-rBR` and `zh-Hant` as
+  `values-b+zh+Hant`; the
   transformation is applied on write and reversed during locale discovery.
 
 ## Writing a new adapter

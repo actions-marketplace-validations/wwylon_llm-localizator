@@ -75,6 +75,7 @@ llm-localizator approach <project> --set hybrid   # who writes the translations
 llm-localizator runtime install <project>         # plain JS apps: the shipped i18n.js ([web] runtime_path)
 # wire the UI: i18n.t('key') / data-i18n (agents follow `help agent` section 3)
 llm-localizator check-keys <project>              # every used key exists; en-XX current
+llm-localizator check-roundtrip <project>         # saving keeps everything in your message files
 llm-localizator translate <project>               # queued (tqdaemon); `tq status` to watch
 llm-localizator validate <project>                # catalogue checks
 llm-localizator validate <project> --changed-only # after a PR: only namespaces touching git changes
@@ -94,6 +95,12 @@ llm-localizator review-risk <project> --locale pl # the translations to read fir
 - `missing` : le code utilise une clé absente de `en.json` ; la page affiche la clé brute.
 - `unused` : une clé de `en.json` que rien n’utilise.
 - `stale en-XX` : lancez `llm-localizator pseudo <project> --locale en-XX`.
+
+**`check-roundtrip`.** L’enregistrement d’une traduction doit garder les commentaires, l’ordre et tout autre contenu de vos fichiers de messages.
+- `loses` : ce fichier n’est pas écrit tant que vous n’avez pas décidé. Les autres fichiers fonctionnent normalement. Modifiez
+  le fichier, ou acceptez la perte avec `[catalog] allow_lossy_writes = true`.
+- `info … kept but not translated` : le format contient des règles que l’outil ne sait pas traduire ; elles restent telles quelles.
+- `plural` (tchèque, slovaque) : une ancienne version a enregistré la mauvaise forme du pluriel. Traduisez de nouveau ces textes.
 
 **`validate`.** Les erreurs bloquent la publication ; les avertissements méritent un coup d’œil.
 
@@ -157,7 +164,7 @@ humaine.
 
 ```yaml
 - uses: actions/checkout@v4
-- uses: wwylon/llm-localizator/.github/actions/check@v0.4.0
+- uses: wwylon/llm-localizator/.github/actions/check@v0.6.13
   with:
     # fail-on-hardcoded: "true"
     # hardcoded-args: "--changed-only --format json"
@@ -168,7 +175,7 @@ humaine.
 ```yaml
 repos:
   - repo: https://github.com/wwylon/llm-localizator
-    rev: v0.4.0
+    rev: v0.6.13
     hooks:
       - id: llm-localizator-validate
       # - id: llm-localizator-hardcoded   # --changed-only; needs git
@@ -184,6 +191,7 @@ llm-localizator validate <project> --changed-only   # only namespaces touching g
 llm-localizator agent-hardcoded <project> --changed-only --format json
 llm-localizator runtime check <project>   # the shipped i18n.js is current and unedited
 llm-localizator check-keys <project>      # no missing keys, en-XX not stale
+llm-localizator check-roundtrip <project> # 1 = saving would lose something in a message file
 ```
 
 Toutes les entrées et les flux à deux voies : `docs/ci.md`. Une étape CI qui doit tolérer les
@@ -204,6 +212,9 @@ agent-hardcoded (**Changed only**, **Since**, **Paths**) et sur Hardcoded string
   servent à vérifier la mise en page.
 - **Le texte du serveur n’est pas dans vos catalogues.** Les messages d’API apparaissent comme
   *dynamic* dans le rapport et demandent une modification côté serveur.
+- **« … is not written: saving would lose … »** L’exécution saute ce fichier et se termine avec le code 1 ; les autres
+  fichiers sont écrits. Voir `check-roundtrip` à la section 4.
+- **Le budget cloud s’épuise pendant une exécution.** Les textes terminés sont enregistrés ; le reste attend la prochaine exécution.
 
 ## 7. Où se trouvent les choses
 

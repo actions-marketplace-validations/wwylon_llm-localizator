@@ -18,8 +18,7 @@ from __future__ import annotations
 
 from ..catalog.drafts import DraftStore
 from ..catalog.scores import quality_score_of, score_matches_text
-from ..catalog.state import is_translated_value
-from ..core.hash import src_hash
+from ..catalog.state import is_translated_value, same_text
 from ..core.quality import is_improvement
 
 __all__ = ["write_floor", "hold_reason", "hold_as_draft"]
@@ -46,7 +45,7 @@ def hold_reason(
             return f"score {quality.score:.2f} is below the write floor {floor:.2f}"
     if not is_translated_value(source, previous) or previous == text:
         return None
-    if entry is None or entry.get("src_sha") != src_hash(source):
+    if entry is None or not same_text(entry.get("src_sha"), source):
         return None  # the source changed: the current text is stale, not a benchmark
     if not old_score or not score_matches_text(old_score, previous or ""):
         return None

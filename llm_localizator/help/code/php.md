@@ -23,4 +23,4 @@ Catalogue formats (`[catalog] format`): `php-array`, `po`.
 1. Scan: `llm-localizator agent-hardcoded`. PHP is read by the literal detector plus the sink table above; Blade (`.blade.php`) markup text is read as a template.
    A lone word right after `echo` is deliberately not reported (it is usually HTML or a variable).
 2. Fix by adding a key to `lang/en/…php` (or a `msgid` for WordPress); `llm-localizator adopt`, then `llm-localizator validate` (Laravel `:name` placeholders, V02).
-3. `php-array` catalogues keep nesting; do not flatten keys by hand.
+3. `php-array` catalogues keep nesting; do not flatten keys by hand. Comments and layout stay when a text is saved.

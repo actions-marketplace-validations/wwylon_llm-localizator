@@ -3,6 +3,8 @@
 Each entry is ``{"message": "...", "description": "...", "placeholders": {"name": {"content": "$1"}}}``.
 The flat value is the ``message`` with named placeholders written the ICU way: ``$user$`` becomes ``{user}``
 (only for names the entry declares; matching is case-insensitive as in Chrome) and ``$$`` becomes ``$``.
+``$1`` … ``$9`` are Chrome's numbered values: they are written as such only when the source or old text has them,
+so a price such as ``$5`` is written ``$$5``.
 ``description`` is the translator note. Saving keeps the placeholder blocks, descriptions and key order of
 the existing file, copies them from the source file for new keys, and keeps the file's indentation.
 
@@ -17,20 +19,28 @@ import re
 from pathlib import Path
 
 from .base import Catalog, FlatMessages, Message
-from .io import atomic_write_text
+from .splice import write_like
 
 __all__ = ["ChromeMessagesCatalog"]
 
-_HOLE = re.compile(r"\$(\w+)\$")
+_HOLE = re.compile(r"\$\$|\$(\w+)\$")
+_DOLLAR = re.compile(r"\$\$|\$\d|\$")
 
 
 def _to_icu(message: str, placeholders: dict) -> str:
     names = {str(k).lower(): str(k) for k in placeholders}
-    out = _HOLE.sub(lambda m: "{" + names[m.group(1).lower()] + "}" if m.group(1).lower() in names else m.group(0), message)
-    return out.replace("$$", "$")
+
+    def one(m: re.Match) -> str:
+        if m.group(1) is None:
+            return "$"
+        return "{" + names[m.group(1).lower()] + "}" if m.group(1).lower() in names else m.group(0)
+
+    return _HOLE.sub(one, message)
 
 
-def _to_chrome(value: str, placeholders: dict) -> str:
+def _to_chrome(value: str, placeholders: dict, known: str = "") -> str:
+    """*known* is the raw text (old and source) that tells a numbered value ``$1`` from a price."""
+    numbered = {m for m in _DOLLAR.findall(known) if len(m) == 2 and m != "$$"}
     names = {str(k) for k in placeholders}
     parts = re.split(r"(\{\w+\})", value)
     out = []
@@ -38,8 +48,14 @@ def _to_chrome(value: str, placeholders: dict) -> str:
         if re.fullmatch(r"\{\w+\}", part) and part[1:-1] in names:
             out.append(f"${part[1:-1]}$")
         else:
-            out.append(part.replace("$", "$$"))
+            out.append(_DOLLAR.sub(lambda m: _dollar(m.group(0), numbered), part))
     return "".join(out)
+
+
+def _dollar(found: str, numbered: set[str]) -> str:
+    if found in numbered:
+        return found
+    return "$$" * found.count("$") + found.lstrip("$")
 
 
 def _indent_of(text: str):
@@ -122,11 +138,14 @@ class ChromeMessagesCatalog(Catalog):
             ph = entry.get("placeholders") or template.get("placeholders") or {}
             old = entry.get("message")
             unchanged = isinstance(old, str) and _to_icu(old, ph) == value  # keep `$USER$` spelled as the file has it
-            entry = {"message": old if unchanged else _to_chrome(value, ph),
+            entry = {"message": old if unchanged else _to_chrome(value, ph, f"{old} {template.get('message')}"),
                      **{k: v for k, v in entry.items() if k != "message"}}
             if "placeholders" in template and "placeholders" not in entry:
                 entry["placeholders"] = template["placeholders"]
             out[key] = entry
+        for key, entry in existing.items():
+            if key not in out and not (isinstance(entry, dict) and isinstance(entry.get("message"), str)):
+                out[key] = entry  # an entry without a text stays
         text = json.dumps(out, ensure_ascii=False, indent=indent) + "\n"
-        atomic_write_text(path, text)
+        write_like(path, text)
         self._bust_cache(path)

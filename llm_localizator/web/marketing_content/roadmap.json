@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-15",
+  "updated": "2026-12-22",
   "items": [
     {
       "id": "launch-repo",
@@ -350,6 +350,13 @@
       "title": "Docker image.",
       "detail": "Run the review server in a container, for example next to n8n. Dockerfile in packaging/docker; browser access needs Linux; no published image yet.",
       "status": "partial"
+    },
+    {
+      "id": "file-safety",
+      "area": "Product",
+      "title": "Message files keep everything.",
+      "detail": "Saving changes only the texts; comments and unknown parts stay. check-roundtrip shows it before the first write, and a file that would lose something is not written.",
+      "status": "done"
     }
   ]
 }

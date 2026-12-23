@@ -72,11 +72,9 @@ def _active_run(cfg: ProjectConfig, name: str) -> dict[str, Any] | None:
 
 def _options(cfg: ProjectConfig) -> dict[str, Any]:
     try:
-        from ..catalog import build_catalog
+        from ..catalog import catalog_for
 
-        catalog = build_catalog(
-            cfg.catalog_format, cfg.root, cfg.catalog_path, cfg.source_locale,
-        )
+        catalog = catalog_for(cfg)
         namespaces = list(cfg.namespaces_for(catalog))
     except Exception:  # noqa: BLE001 - options are advisory; never fail the view
         namespaces = []

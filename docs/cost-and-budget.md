@@ -10,7 +10,8 @@ Cloud needs all three:
 
 1. An API key in the environment (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, …).
 2. `[privacy] allow_cloud = true`.
-3. `[budget] monthly_usd` above 0. At 0, cloud locales stay on the local provider.
+3. `[budget] monthly_usd` above 0. At 0, cloud locales stay on the local provider. When
+   `[provider]` itself is a paid cloud, there is nothing local to use and the run is refused.
 
 `engine apply` never writes `[privacy]` or `[budget]` (ADR-156). Set them by hand, on purpose.
 
@@ -24,9 +25,9 @@ Cloud needs all three:
 - **Monthly ledger.** Actual usage is recorded per run in the data home. `remaining` is
   `monthly_usd` minus this month's spend.
 - **Holds.** A run reserves its ceiling while it works and releases what it did not use,
-  so two runs cannot each spend the same remainder.
+  so two runs cannot each spend the same remainder. A reservation left by a killed run expires after 24 hours.
 - **Per-batch check.** Each batch is checked again during the run. If one would go over,
-  the run stops and the queued cloud jobs are not sent.
+  the run stops and the queued cloud jobs are not sent. Finished texts are saved; the rest waits.
 
 ## Budget modes
 

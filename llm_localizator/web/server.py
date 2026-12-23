@@ -30,6 +30,7 @@ from ..catalog.export_formats import format_export_report, render_export
 from ..catalog.import_formats import import_documents
 from ..catalog.io import atomic_write_text
 from ..catalog.mutation_lock import project_mutation_lock
+from ..catalog.roundtrip import LossyWriteError
 from ..projects.collections import (
     get_collection,
     list_collection_files,
@@ -727,6 +728,8 @@ class _Handler(OpsRoutesMixin, ResponseMixin, GetRoutesMixin, AuthRoutesMixin, P
             self._send({"ok": False, "error": str(exc)}, 403)
         except ScopeError as exc:
             self._send({"ok": False, "error": str(exc)}, 400)
+        except LossyWriteError as exc:  # the file stays as it is; the message says what would be lost
+            self._send({"ok": False, "error": str(exc)}, 409)
         except ProjectLoadError as exc:
             self._send({"ok": False, "error": str(exc), "hint": exc.hint,
                         "project": exc.project}, 409)

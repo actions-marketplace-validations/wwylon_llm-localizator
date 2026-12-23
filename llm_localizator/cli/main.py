@@ -136,6 +136,7 @@ _DIRECT_COMMANDS: dict[str, tuple[str, str]] = {
         "term-report": ("cmd_process", "run_term_report"),
         "runtime": ("cmd_web_runtime", "run_runtime"),
         "check-keys": ("cmd_web_runtime", "run_check_keys"),
+        "check-roundtrip": ("cmd_web_runtime", "run_check_roundtrip"),
         "release-freeze": ("cmd_process", "run_release_freeze"),
         "release-diff": ("cmd_process", "run_release_diff"),
         "mcp": ("cmd_mcp", "run"),
