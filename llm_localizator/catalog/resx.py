@@ -17,20 +17,15 @@ then ``<data name=".."><value>..</value><comment>..</comment></data>`` entries.
 
 from __future__ import annotations
 
-import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from xml.sax.saxutils import escape as xml_escape
 
 from .base import Catalog, FlatMessages, Message
-from .io import atomic_write_text
+from .splice import apply_edits, indent_at, line_span, newline_of, read_source, write_source, xml_spans
 from .xml_safe import xml_fromstring
 
 __all__ = ["ResxCatalog"]
-
-_DATA_RE = re.compile(r"[ \t]*<data\b[^>]*?(?:/>|>.*?</data>)[ \t]*\r?\n?", re.DOTALL)
-_ROOT_CLOSE = re.compile(r"</root\s*>")
-_XML_SPACE = "{http://www.w3.org/XML/1998/namespace}space"
 
 _HEADER = """<?xml version="1.0" encoding="utf-8"?>
 <root>
@@ -116,9 +111,9 @@ class ResxCatalog(Catalog):
     def save(self, locale: str, namespace: str | None, messages: FlatMessages) -> None:
         path = self.path_for(locale, namespace)
         path.parent.mkdir(parents=True, exist_ok=True)
-        text = path.read_text(encoding="utf-8-sig") if path.exists() else _HEADER
+        text, encoding = read_source(path) if path.exists() else (_HEADER, "utf-8")
         try:  # never rewrite a file we cannot read
-            xml_fromstring(text)
+            root, spans = xml_spans(text)
         except ET.ParseError as exc:
             raise ValueError(f"{path} is not valid XML: {exc}") from exc
         pending = dict(messages)
@@ -128,32 +123,40 @@ class ResxCatalog(Catalog):
         if locale != self.source_locale and src.exists():
             source_notes = {k: m.note for k, m in self._entries(src).items()}
 
-        def swap(match: re.Match) -> str:
-            frag = match.group(0)
-            try:
-                node = xml_fromstring(frag.strip())
-            except ET.ParseError:
-                return frag
+        nl = newline_of(text)
+        edits: list[tuple[int, int, str]] = []
+        for node in root.findall("data"):
             if not _is_string_entry(node):
-                return frag  # typed entry, designer metadata: leave alone
-            name = node.get("name")
-            if name not in pending:
-                return ""  # key no longer in the source: prune
-            value = pending.pop(name)
-            return _render(name, value, _comment(node) or source_notes.get(name, ""))
-
-        text = _DATA_RE.sub(swap, text)
+                continue  # typed entry, designer metadata: leave alone
+            name, span = node.get("name"), spans[node]
+            if name not in messages:
+                edits.append((*line_span(text, span.start, span.end), ""))  # key no longer in the source: prune
+                continue
+            value = messages[name]
+            pending.pop(name, None)
+            if _value(node) == value:
+                continue
+            note = "" if _comment(node) else source_notes.get(name, "")
+            note_xml = f"{nl}    <comment>{xml_escape(note)}</comment>" if note else ""
+            inner = node.find("value")
+            if inner is not None:
+                at = spans[inner]
+                edits.append((at.start, at.end, f"<value>{xml_escape(value)}</value>{note_xml}"))
+            elif span.empty:
+                edits.append((span.start, span.end, _render(name, value, note).strip().replace("\n", nl)))
+            else:
+                edits.append((span.open_end, span.open_end, f"{nl}    <value>{xml_escape(value)}</value>{note_xml}"))
         if pending:
-            close = _ROOT_CLOSE.search(text)
-            if close is None:
+            end = spans[root]
+            if end.empty:
                 raise ValueError(f"{path} has no closing </root>")
-            added = "".join(
-                _render(k, v, source_notes.get(k, "")) for k, v in pending.items()
-            )
-            text = text[: close.start()] + added + text[close.start():]
-        try:  # the edits are regex splices: never put malformed XML on disk
+            added = "".join(_render(k, v, source_notes.get(k, "")) for k, v in pending.items())
+            at = end.close - len(indent_at(text, end.close, ""))
+            edits.append((at, at, added.replace("\n", nl)))
+        text = apply_edits(text, edits)
+        try:  # never put malformed XML on disk
             xml_fromstring(text)
         except ET.ParseError as exc:
             raise ValueError(f"{path}: refusing to write malformed XML ({exc})") from exc
-        atomic_write_text(path, text)
+        write_source(path, text, encoding)
         self._bust_cache(path)

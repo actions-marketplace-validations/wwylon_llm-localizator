@@ -199,7 +199,7 @@ def test_manifest_excludes_non_http_ops() -> None:
     for name in ("mcp", "add-locale", "web", "watch", "check", "workflow"):
         assert name not in manifest
     assert _OPS_EXCLUDED == frozenset({"web", "git-merge", "mcp", "add-locale", "watch", "check", "workflow", "quality",
-                                         "runtime", "check-keys", "approach", "localize-project",
+                                         "runtime", "check-keys", "check-roundtrip", "approach", "localize-project",
                                          "help", "skill", "set", "onboard", "demo", "badge", "compile",
                                          "context-propose", "context-note", "server-copy",
                                          "import-review", "users",

@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from ..catalog import Catalog, StateStore
 from ..catalog.flush_journal import FlushIntent, FlushJournal
 from ..catalog.history import HistoryEvent, HistoryStore
+from ..catalog.roundtrip import LossyWriteError
 from ..catalog.scores import ScoreStore
 from ..catalog.state import is_locked, is_verified, needs_translation, now_iso, state_key
 
@@ -22,6 +23,9 @@ class FlushResult:
 
     flushed: list[tuple[str, str, str]] = field(default_factory=list)
     skipped_external: list[tuple[str, str, str]] = field(default_factory=list)
+    #: Files the catalogue refused to write (ADR-194): one message per file, and their keys.
+    refused: list[str] = field(default_factory=list)
+    refused_keys: list[tuple[str, str, str]] = field(default_factory=list)
 
     def __iter__(self):
         return iter(self.flushed)
@@ -107,6 +111,18 @@ def _restore_sidecar_key(
         data.pop(sk, None)
 
 
+def _forget_keys(state, scores, pending_history: list | None, keys: set[tuple[str, str, str]]) -> None:
+    """Keys that are not written keep the state and score they have on disk and get no history event."""
+    disk: dict = {}
+    for locale, ns, key in sorted(keys):
+        _restore_sidecar_key(state, locale, ns, key, disk)
+        _restore_sidecar_key(scores, locale, ns, key, disk)
+    if pending_history:
+        pending_history[:] = [
+            (loc, ev) for loc, ev in pending_history if (loc, ev.namespace, ev.key) not in keys
+        ]
+
+
 def _bust_pending_paths(catalog, pending: dict) -> None:
     bust = getattr(catalog, "_bust_cache", None)
     path_for = getattr(catalog, "path_for", None)
@@ -118,6 +134,18 @@ def _bust_pending_paths(catalog, pending: dict) -> None:
             bust(path_for(locale, ns))
     except Exception:  # adapter without per-file paths: fall back
         catalog.invalidate()
+
+
+def drop_refused(catalog: Catalog, work: list, place, report) -> tuple[list, list[str]]:
+    """*work* without the files that would lose content (ADR-194), before a model is paid for them.
+
+    *place* gives ``(locale, namespace)`` of one item. Returns the rest and one message per refused file.
+    """
+    why = {spot: catalog.refused(*spot) for spot in dict.fromkeys(place(item) for item in work)}
+    messages = [text for text in why.values() if text]
+    for text in messages:
+        report(text)
+    return [item for item in work if not why[place(item)]], messages
 
 
 def _filter_external_edits(
@@ -209,15 +237,7 @@ def flush_pending(
     result.skipped_external = skipped
     if skipped:
         skip_set = set(skipped)
-        disk: dict = {}
-        for locale, ns, key in skipped:
-            _restore_sidecar_key(state, locale, ns, key, disk)
-            _restore_sidecar_key(scores, locale, ns, key, disk)
-        if pending_history:
-            pending_history[:] = [
-                (loc, ev) for loc, ev in pending_history
-                if (loc, ev.namespace, ev.key) not in skip_set
-            ]
+        _forget_keys(state, scores, pending_history, skip_set)
         # Drop skipped keys from the caller's pending map so a retry does not
         # re-apply an overwrite the operator already rejected.
         for (ns, locale), updates in list(pending.items()):
@@ -257,8 +277,16 @@ def flush_pending(
     for (ns, locale), updates in sorted(safe_pending.items()):
         source = catalog.load(cfg.source_locale, ns)
         existing = catalog.load(locale, ns)
-        catalog.save(locale, ns, catalog.merge_for_write(source, existing, updates))
+        try:
+            catalog.save(locale, ns, catalog.merge_for_write(source, existing, updates))
+        except LossyWriteError as exc:  # only this file is left alone; the others are written
+            result.refused.append(str(exc))
+            result.refused_keys += [(locale, ns, key) for key in updates]
         touched.add(locale)
+    if result.refused_keys:
+        gone = set(result.refused_keys)
+        _forget_keys(state, scores, pending_history, gone)
+        flushed_keys = result.flushed = [k for k in flushed_keys if k not in gone]
     # Locales whose only action was a skip still need state/score restore saved.
     for locale, _ns, _key in skipped:
         touched.add(locale)

@@ -72,6 +72,7 @@ llm-localizator approach <project> --set hybrid   # who writes the translations
 llm-localizator runtime install <project>         # plain JS apps: the shipped i18n.js ([web] runtime_path)
 # wire the UI: i18n.t('key') / data-i18n (agents follow `help agent` section 3)
 llm-localizator check-keys <project>              # every used key exists; en-XX current
+llm-localizator check-roundtrip <project>         # saving keeps everything in your message files
 llm-localizator translate <project>               # queued (tqdaemon); `tq status` to watch
 llm-localizator validate <project>                # catalogue checks
 llm-localizator validate <project> --changed-only # after a PR: only namespaces touching git changes
@@ -92,6 +93,12 @@ approach.
 - `missing`: code uses a key that `en.json` lacks; the page shows the raw key.
 - `unused`: an `en.json` key nothing uses.
 - `stale en-XX`: run `llm-localizator pseudo <project> --locale en-XX`.
+
+**`check-roundtrip`.** Saving a translation must keep the comments, order and other content of your message files.
+- `loses`: this file is not written until you decide. Other files work as usual. Change the file, or accept the
+  loss with `[catalog] allow_lossy_writes = true`.
+- `info … kept but not translated`: the format holds rules the tool cannot translate; they stay as they are.
+- `plural` (Czech, Slovak): an older version saved the wrong plural. Translate these texts again.
 
 **`validate`.** Errors block shipping; warnings are worth a look.
 
@@ -154,7 +161,7 @@ Every row goes through the same checks as `set`, stamped as a human edit.
 
 ```yaml
 - uses: actions/checkout@v4
-- uses: wwylon/llm-localizator/.github/actions/check@v0.4.0
+- uses: wwylon/llm-localizator/.github/actions/check@v0.6.13
   with:
     # fail-on-hardcoded: "true"
     # hardcoded-args: "--changed-only --format json"
@@ -165,7 +172,7 @@ Every row goes through the same checks as `set`, stamped as a human edit.
 ```yaml
 repos:
   - repo: https://github.com/wwylon/llm-localizator
-    rev: v0.4.0
+    rev: v0.6.13
     hooks:
       - id: llm-localizator-validate
       # - id: llm-localizator-hardcoded   # --changed-only; needs git
@@ -180,6 +187,7 @@ llm-localizator validate <project> --changed-only   # only namespaces touching g
 llm-localizator agent-hardcoded <project> --changed-only --format json
 llm-localizator runtime check <project>   # the shipped i18n.js is current and unedited
 llm-localizator check-keys <project>      # no missing keys, en-XX not stale
+llm-localizator check-roundtrip <project> # 1 = saving would lose something in a message file
 ```
 
 Full inputs and two-lane workflows: `docs/ci.md`. A CI step that should tolerate
@@ -199,6 +207,9 @@ files only**).
   layout checks.
 - **Server text is not in your catalogues.** API messages show up as *dynamic* in
   the crawl report and need a change on the server.
+- **"… is not written: saving would lose …"** A run skips that file and ends with exit code 1; the other files are
+  written. See `check-roundtrip` in section 4.
+- **The cloud budget runs out during a run.** Finished texts are saved; the rest waits for the next run.
 
 ## 7. Where things live
 

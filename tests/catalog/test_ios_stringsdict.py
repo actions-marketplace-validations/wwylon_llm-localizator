@@ -43,7 +43,11 @@ def test_save_roundtrips_and_keeps_value_type(tmp_path):
     assert cat.load("en", None)["items"].endswith("{%lu thing} other {%lu things}} left")
 
 
-def test_multi_variable_entry_is_refused_not_dropped(tmp_path):
-    _write(tmp_path, PLIST.replace("%#@n@ left", "%#@n@ and %#@m@"))
-    with pytest.raises(ValueError, match="exactly one"):
-        _cat(tmp_path).load("en", None)
+def test_multi_variable_entry_is_kept_and_named_not_dropped(tmp_path):
+    path = _write(tmp_path, PLIST.replace("%#@n@ left", "%#@n@ and %#@m@"))
+    cat = _cat(tmp_path)
+    before = path.read_bytes()
+    assert cat.load("en", None) == {}
+    assert cat.skipped_keys("en", None) == ["items"]
+    cat.save("en", None, {})
+    assert path.read_bytes() == before

@@ -21,7 +21,7 @@ class _Scores:
 
 
 def test_skipped_key_gets_no_tm_entry_and_loses_its_score(monkeypatch) -> None:
-    monkeypatch.setattr(checkpoint, "flush_pending", lambda *a, **k: SimpleNamespace(
+    monkeypatch.setattr(checkpoint, "flush_pending", lambda *a, **k: checkpoint.FlushResult(
         skipped_external=[("pl", "common", "edited")]))
     scores = _Scores()
     fl = _Flusher(SimpleNamespace(flags_path=None), None, None, None, scores, {}, 10)

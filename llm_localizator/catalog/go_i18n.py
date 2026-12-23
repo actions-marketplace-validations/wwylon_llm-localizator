@@ -27,8 +27,8 @@ import json
 from pathlib import Path
 
 from .base import Catalog, FlatMessages
-from .io import atomic_write_text
 from .io import read_json
+from .splice import write_like
 
 __all__ = ["GoI18nCatalog"]
 
@@ -67,15 +67,13 @@ def _entry_text(entry: dict) -> str | None:
     return _load_translation(forms)
 
 
-def _read_raw(path: Path) -> list[dict]:
-    """Existing entries (id -> raw dict, file order); ``[]`` if unreadable."""
+def _read_raw(path: Path) -> list:
+    """The existing array, ``[]`` if unreadable."""
     try:
         raw = read_json(path)
     except (OSError, ValueError):
         return []
-    if not isinstance(raw, list):
-        return []
-    return [e for e in raw if isinstance(e, dict) and isinstance(e.get("id"), str)]
+    return raw if isinstance(raw, list) else []
 
 
 def _merge_entry(old: dict | None, key: str, value: str) -> dict:
@@ -141,11 +139,18 @@ class GoI18nCatalog(Catalog):
         if path.exists():
             # Raises on a file we cannot parse: overwriting it would lose the user's content (code health P1).
             self.load(locale, namespace)
-        old = {e["id"]: e for e in _read_raw(path)}
-        # Existing keys keep file order; new keys follow, sorted.
-        order = [k for k in old if k in messages]
-        order += sorted(k for k in messages if k not in old)
-        entries = [_merge_entry(old.get(k), k, messages[k]) for k in order]
+        raw = _read_raw(path)
+        last = {e["id"]: i for i, e in enumerate(raw)
+                if isinstance(e, dict) and isinstance(e.get("id"), str) and (_entry_text(e) is not None or e["id"] in messages)}
+        entries = []
+        # Existing entries keep file order; new keys follow, sorted.
+        for i, entry in enumerate(raw):
+            key = entry.get("id") if isinstance(entry, dict) else None
+            if not isinstance(key, str) or key not in last:
+                entries.append(entry)  # no id or no text: not ours
+            elif key in messages:
+                entries.append(_merge_entry(entry, key, messages[key]) if last[key] == i else entry)
+        entries += [_merge_entry(None, k, messages[k]) for k in sorted(messages) if k not in last]
         payload = json.dumps(entries, ensure_ascii=False, indent=2)
-        atomic_write_text(path, payload + "\n")
+        write_like(path, payload + "\n")
         self._bust_cache(path)

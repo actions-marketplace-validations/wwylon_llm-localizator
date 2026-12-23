@@ -86,6 +86,7 @@ error, `130` interrupted.
 | `doctor` | no | — | Install, config, Ollama, and web UI freshness checks |
 | `runtime` | no | — | Install, update or check the shipped browser `i18n.js` in the consumer ([web-runtime.md](web-runtime.md)) |
 | `check-keys` | no | — | Keys used in source vs the source catalogue, unused keys, stale en-XX; CI exit codes |
+| `check-roundtrip` | no | — | Does saving keep everything in the message files? Read-only; CI exit codes |
 
 \* `translate`, `improve`, `review`, and `rescore` without `run-*` submit to
 tqdaemon by default; the web UI can run inline or submit via **Submit tq**.
@@ -1396,6 +1397,8 @@ llm-localizator doctor my-app       # include project config/catalog checks
 llm-localizator doctor --json       # machine-readable
 ```
 
+With a project, doctor also runs [`check-roundtrip`](#check-roundtrip) and shows the result as `roundtrip`.
+
 With a project that sets `[scan]`, doctor also warns about the hardcoded-string scan: `src_dirs` that do not exist,
 file types inside them that no scanner reads (`NOT scanned`, e.g. `.pug`), and Xcode targets that compile Swift but
 do not ship `Localizable.strings` / `.xcstrings` (their `Text("…")` stays English). Store listings present only in
@@ -1607,6 +1610,18 @@ llm-localizator check-keys myproject           # exit 1: missing keys or stale e
 llm-localizator check-keys myproject --strict  # also exit 1 on unused keys
 llm-localizator check-keys myproject --no-qa --json
 ```
+
+## `check-roundtrip`
+
+Loads every message file, saves it into a temporary copy and compares the two. Nothing in the project is changed, and no model is used.
+
+```bash
+llm-localizator check-roundtrip myproject         # exit 1: a file would lose content
+llm-localizator check-roundtrip myproject --json
+```
+
+It prints what each file would lose, entries that are kept but not translated, and Czech or Slovak plurals that a
+version before 0.6.13 wrote with the wrong third form. The same check runs in `doctor` and before the first write to a file (ADR-194).
 
 ## Organisation-level sharing (`org`)
 

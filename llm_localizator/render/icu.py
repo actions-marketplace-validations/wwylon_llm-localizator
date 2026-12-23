@@ -7,7 +7,7 @@ from typing import Mapping
 
 from ..core.icu import PLURAL_HEAD_RE, extract_placeholders, split_top_level_segments
 from ..core.plural import plural_category, sample_numbers
-from ..core.plurals import _arms
+from ..core.plurals import _arms, hash_to_format
 
 __all__ = [
     "render_message",
@@ -90,7 +90,7 @@ def render_message(text: str, locale: str, values: dict[str, object]) -> str:
         else:
             category = plural_category(locale, number)
             chosen = arms.get(category) or arms.get("other") or ""
-        filled = chosen.replace("#", _format_n(number))
+        filled = hash_to_format(chosen, _format_n(number))
         parts.append(render_message(filled, locale, {**values, var: number}))
     return "".join(parts)
 

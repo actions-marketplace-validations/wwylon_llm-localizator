@@ -22,5 +22,6 @@ Catalogue formats (`[catalog] format`): `yaml`.
 
 1. Scan: `llm-localizator agent-hardcoded`. Ruby is read by the literal detector (basic tier); `.erb` views are read as templates.
 2. Fix by adding the key to `config/locales/en.yml` and replacing the literal; `llm-localizator adopt`, then `llm-localizator validate`.
-3. YAML catalogues keep nesting; `set` writes the right nested key. Do not rename keys without updating the views.
+3. YAML catalogues keep nesting; `set` writes the right nested key. Comments, lists, numbers and `true`/`false` in the file stay.
+   Do not rename keys without updating the views.
 4. Check coverage with `llm-localizator status`; `check-keys` reads `I18n.t('a.b')` calls with full keys but not lazy `t('.key')` lookups, so unused-key results are partial.

@@ -7,7 +7,9 @@ One CSV file per namespace; the header row names the columns:
     registerTitle,Create account,...
 
 The ``key`` column is always first. Locale columns may appear in any order.
-Missing cells are treated as untranslated (empty string).
+Missing cells are treated as untranslated (empty string). Saving changes only the
+cells of the saved locale: other columns, rows without a key, quoting and line
+endings stay as they are.
 
 Typical path template:
 
@@ -22,14 +24,48 @@ from __future__ import annotations
 
 import csv
 import io
+import re
 from pathlib import Path
 
 from .base import Catalog, FlatMessages
-from .io import atomic_write_text
+from .splice import apply_edits, newline_of, read_source, write_source
 
 __all__ = ["CsvCatalog"]
 
 _KEY_COL = "key"
+
+
+_CELL = re.compile(r'"(?:[^"]|"")*"[^,\r\n]*|[^,\r\n]*')
+
+
+def _rows(text: str) -> list[tuple[int, list[tuple[int, int]]]]:
+    """``(end of row with its line end, [cell start/end])`` for every row that is not blank."""
+    out: list[tuple[int, list[tuple[int, int]]]] = []
+    pos = 0
+    while pos < len(text):
+        cells: list[tuple[int, int]] = []
+        while True:
+            match = _CELL.match(text, pos)
+            assert match is not None
+            cells.append(match.span())
+            pos = match.end()
+            if text[pos: pos + 1] != ",":
+                break
+            pos += 1
+        pos += 2 if text.startswith("\r\n", pos) else 1
+        if len(cells) > 1 or cells[0][0] != cells[0][1]:
+            out.append((min(pos, len(text)), cells))
+    return out
+
+
+def _read_cell(raw: str) -> str:
+    return next(csv.reader(io.StringIO(raw, newline="")), [""])[0] if raw else ""
+
+
+def _write_cell(value: str, quoted: bool = False) -> str:
+    if quoted or any(ch in value for ch in ',"\r\n'):
+        return '"' + value.replace('"', '""') + '"'
+    return value
 
 
 class CsvCatalog(Catalog):
@@ -93,38 +129,52 @@ class CsvCatalog(Catalog):
 
     def save(self, locale: str, namespace: str | None, messages: FlatMessages) -> None:
         path = self.path_for(locale, namespace)
-        # Read existing to preserve other locales
-        existing_rows: dict[str, dict[str, str]] = {}
-        fieldnames: list[str] = [_KEY_COL]
-        if path.exists():
-            text = path.read_text(encoding="utf-8-sig")
-            reader = csv.DictReader(io.StringIO(text))
-            if reader.fieldnames:
-                fieldnames = list(reader.fieldnames)
-            for row in reader:
-                key = row.get(_KEY_COL, "").strip()
-                if key:
-                    existing_rows[key] = dict(row)
-        # Merge new locale column
-        if locale not in fieldnames:
-            fieldnames.append(locale)
-        # Apply updates
-        for key, val in messages.items():
-            row = existing_rows.setdefault(key, {_KEY_COL: key})
-            row[locale] = val
-        # Drop keys absent from the merged write set (orphan prune / merge_for_write).
-        keep = set(messages)
-        existing_rows = {k: v for k, v in existing_rows.items() if k in keep}
-        # Write
-        buf = io.StringIO()
-        writer = csv.DictWriter(
-            buf, fieldnames=fieldnames, extrasaction="ignore", lineterminator="\n"
-        )
-        writer.writeheader()
-        # keep the file's row order; new keys go at the end (dicts keep insertion order)
-        for row in existing_rows.values():
-            writer.writerow(row)
-        atomic_write_text(path, buf.getvalue())
+        text, encoding = read_source(path) if path.exists() else ("", "utf-8")
+        nl = newline_of(text)
+        if not text.strip():
+            text = f"{_KEY_COL},{_write_cell(locale)}{nl}"
+        rows = _rows(text)
+        names = [_read_cell(text[a:b]) for a, b in rows[0][1]]
+        if _KEY_COL not in names:
+            raise ValueError(f"{path}: the first row has no {_KEY_COL!r} column (is the file separated by commas?); "
+                             "refusing to write it")
+        key_at = names.index(_KEY_COL)
+        source_at = names.index(self.source_locale) if self.source_locale in names else None
+        new_column = locale not in names
+        column = len(names) if new_column else names.index(locale)
+        edits: list[tuple[int, int, str]] = []
+        if new_column:
+            edits.append((rows[0][1][-1][1], rows[0][1][-1][1], "," + _write_cell(locale)))
+
+        def cell(cells: list[tuple[int, int]], at: int | None) -> str:
+            return _read_cell(text[slice(*cells[at])]) if at is not None and at < len(cells) else ""
+
+        last = {cell(cells, key_at).strip(): i for i, (_end, cells) in enumerate(rows) if i}
+        for i, (end, cells) in enumerate(rows[1:], 1):
+            key = cell(cells, key_at).strip()
+            if (key and key not in messages and cell(cells, column).strip()
+                    and (locale == self.source_locale or not cell(cells, source_at).strip())):
+                edits.append((cells[0][0], end, ""))  # the text is no longer in the source language
+                continue
+            value = messages.get(key, "") if key else ""
+            if key and last[key] != i:
+                value = cell(cells, column)  # the same key again further down: that row counts
+            if column < len(cells):
+                raw = text[slice(*cells[column])]
+                if key and _read_cell(raw) != value and (value or _read_cell(raw).strip()):
+                    edits.append((*cells[column], _write_cell(value, raw.startswith('"'))))
+            elif value or (new_column and len(cells) == len(names)):
+                gap = "," * (column - len(cells) + 1)
+                edits.append((cells[-1][1], cells[-1][1], gap + _write_cell(value)))
+        added = ""
+        for key in messages:  # new keys go at the end
+            if key not in last:
+                row = [""] * max(len(names), column + 1)
+                row[key_at], row[column] = _write_cell(key), _write_cell(messages[key])
+                added += ",".join(row) + nl
+        if added:
+            edits.append((len(text), len(text), ("" if text.endswith(("\n", "\r")) else nl) + added))
+        write_source(path, apply_edits(text, edits), encoding)
         self._bust_cache(path)
 
     # ---- locales_present ----------------------------------------------------

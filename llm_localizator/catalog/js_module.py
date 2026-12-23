@@ -23,7 +23,7 @@ import re
 from pathlib import Path
 
 from .base import Catalog, FlatMessages, warn_comments_lost
-from .io import atomic_write_text
+from .splice import write_like
 
 __all__ = ["JsModuleCatalog"]
 
@@ -455,5 +455,5 @@ class JsModuleCatalog(Catalog):
         for comment in root.tail:
             lines.append("  " + comment)
         body = "export default {\n" + "\n".join(lines) + ("\n" if lines else "") + "};\n"
-        atomic_write_text(path, header + body)
+        write_like(path, header + body)
         self._bust_cache(path)

@@ -12,7 +12,7 @@ import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from ..catalog import Catalog, StateStore, build_catalog
+from ..catalog import Catalog, StateStore, catalog_for
 from ..catalog.io import atomic_write_text
 from ..projects import ProjectConfig
 from ..projects.taskqueue import TaskqueueNotFound, submit
@@ -139,9 +139,7 @@ def run_sync(
         report(f"warn: {result.branch_warning}")
         if strict_branch:
             result.exit_code = 1
-    catalog = catalog or build_catalog(
-        cfg.catalog_format, cfg.root, cfg.catalog_path, cfg.source_locale
-    )
+    catalog = catalog or catalog_for(cfg)
     state = StateStore(cfg.state_root())
     targets = locales if locales is not None else list(cfg.active_targets())
     ns_list = cfg.namespaces_for(catalog)

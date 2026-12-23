@@ -17,7 +17,8 @@ import json
 from pathlib import Path
 
 from .base import Catalog, FlatMessages
-from .io import atomic_write_text, load_json_object
+from .io import load_json_object
+from .splice import write_like
 
 __all__ = ["JsonFlatCatalog"]
 
@@ -60,5 +61,5 @@ class JsonFlatCatalog(Catalog):
                     for k, v in old.items() if not isinstance(v, str) or _is_meta(k) or k in messages}
             data.update({k: v for k, v in messages.items()})
         payload = json.dumps(data, ensure_ascii=False, indent=2)
-        atomic_write_text(path, payload + "\n")
+        write_like(path, payload + "\n")
         self._bust_cache(path)

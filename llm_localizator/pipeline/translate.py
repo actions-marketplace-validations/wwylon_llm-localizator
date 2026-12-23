@@ -19,7 +19,7 @@ from ..catalog.history import HistoryEvent, HistoryStore
 from ..catalog.mutation_lock import project_mutation_lock
 from ..catalog.scores import ScoreStore
 from ..catalog.state import is_locked, state_key, is_verified, translation_status
-from .checkpoint import accept_allowed
+from .checkpoint import accept_allowed, drop_refused
 from ..catalog.tm import TranslationMemory
 from ..catalog.review_queue import STATUS_BLOCKED, open_review_queue
 from ..catalog.flush_journal import FlushJournal
@@ -143,6 +143,8 @@ class TranslationResult:
     external_edit: list[str] = field(default_factory=list)
     touched: set[tuple[str, str]] = field(default_factory=set)
     dry_run: bool = False
+    #: Files not written because saving would lose content (ADR-194), one message each.
+    refused: list[str] = field(default_factory=list)
     aborted: bool = False
     #: Resume that only finishes deferred scoring: nothing is written by design.
     score_only: bool = False
@@ -151,7 +153,7 @@ class TranslationResult:
     def exit_code(self) -> int:
         if self.dry_run:
             return 0
-        if self.aborted:
+        if self.aborted or self.refused:
             return 1
         # A run that had work but wrote nothing is a failed queue job,
         # regardless of whether outputs were rejected or skipped.
@@ -231,6 +233,7 @@ def run_translation(
 
         ticket_held(cfg, held, report)
     work = _filter_work(cfg, work, icu_only=icu_only, plain_only=plain_only, report=report)
+    work, refused = drop_refused(catalog, work, lambda item: (item.locale, item.namespace), report)
     pin_guess = cfg.model_for(targets[0] if targets else "")
     defer_scoring = should_defer_scoring_for_translate(
         cfg, pin_guess, n_samples=n_samples,
@@ -253,7 +256,7 @@ def run_translation(
     if decision.message:
         report(decision.message)
     if decision.refuse:
-        return TranslationResult(total=len(work), dry_run=dry_run, aborted=True)
+        return TranslationResult(total=len(work), dry_run=dry_run, aborted=True, refused=refused)
     hold_id = decision.hold_id
     # Budget checks and spend inside this run see the run's own reservation (code health P0).
     hold_scope = active_hold(hold_id)
@@ -261,13 +264,14 @@ def run_translation(
     try:
         if not work and not pending_bt:
             if skipped_floor and not dry_run:
-                return TranslationResult(total=0, dry_run=False)
-            report("(100%) Everything is already translated and up to date.")
-            return TranslationResult(total=0, dry_run=dry_run)
+                return TranslationResult(total=0, dry_run=False, refused=refused)
+            report(f"(100%) Nothing written: {len(refused)} file(s) refused." if refused
+                   else "(100%) Everything is already translated and up to date.")
+            return TranslationResult(total=0, dry_run=dry_run, refused=refused)
 
         result = TranslationResult(
             total=len(work) if work else len(pending_bt), dry_run=dry_run,
-            score_only=not work,
+            score_only=not work, refused=refused,
         )
         if not work and pending_bt:
             report(f"resuming deferred scoring: {len(pending_bt)} key(s)")
@@ -468,6 +472,10 @@ def _coherence_for_locale(st: _Run, ns_list, locale: str):
 
 def _note_flush_skips(st: _Run, flushed) -> None:
     """Record catalogue keys skipped at flush because of an out-of-band edit."""
+    for message in flushed.refused:
+        st.report(message)
+        st.result.refused.append(message)
+    st.result.written = max(0, st.result.written - len(flushed.refused_keys))
     skipped = getattr(flushed, "skipped_external", None) or []
     for locale, ns, key in skipped:
         label = f"{locale}/{ns}.{key}"

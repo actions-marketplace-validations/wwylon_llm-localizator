@@ -35,7 +35,7 @@ up in `docs/troubleshooting.md`.
    - run `hardcoded-hunt --serve` or `capture-screens ... start`, which start the app's
      server and rewrite `en-XX.json` (restore it afterwards unless the user wants it kept).
 
-   Reading files, scanning (`agent-hardcoded`), `check-keys`, `validate`, `guide`,
+   Reading files, scanning (`agent-hardcoded`), `check-keys`, `check-roundtrip`, `validate`, `guide`,
    `demo` (smoke on the bundled fixture / `--web` on the built-in demo), `approach` without `--set` and
    `engine list|recommend|show` are fine without asking.
    `engine apply` and `engine fetch --write` change what runs: ask first, and never apply
@@ -265,6 +265,11 @@ llm-localizator set <project> --locale pl --key table.action.discard --text "Odr
 - `--by agent` is the default, stamped `agent`. Use `--by human` only when a person
   dictated the text to you.
 - `--model <id>` records which agent or model wrote it.
+- A text that is locked, or that a person wrote or approved, is not replaced (exit 1,
+  `reason: protected`). Leave it, or ask the user before you pass `--force`.
+- `… is not written: saving would lose …` means that file holds something a save would drop
+  (`check-roundtrip` lists it). Show the user the message. Never set `[catalog] allow_lossy_writes`
+  yourself, and do not edit the file by hand to get around it.
 - A text the gate rejects (a lost placeholder, a changed ICU structure) is refused.
   `--force` writes it anyway, and `validate` keeps reporting it. Do not use `--force`
   without the user's yes.
@@ -302,6 +307,7 @@ Check the result with `llm-localizator validate <project>`.
 | `capture-screens` | Screenshot every string where it is used, with its box and layout checks (ADR-170) |
 | `check` | CI gate: exit 1 when translations are stale or incomplete (no LLM) |
 | `check-keys` | Keys used in source vs the source catalogue, unused keys, stale en-XX (no LLM) |
+| `check-roundtrip` | Does saving keep everything in the message files? Read-only (no LLM) |
 | `compare` | Translate the same strings with several models side by side, with a cost estimate; saves nothing |
 | `compile` | Compile gettext .po catalogues into .mo (and WordPress .l10n.php + script JSON) |
 | `concordance` | Search the translation memory (no LLM) |

@@ -47,7 +47,8 @@
     "n5-jetbrains": {"area": "Verteilung", "title": "JetBrains-Plugin.", "detail": "Die Liste hartcodierter Texte und die Prüfungen in PhpStorm, PyCharm und WebStorm. Lässt sich bauen; noch nicht in einer IDE ausgeführt und nicht veröffentlicht."},
     "n6-gitlab-ci": {"area": "Verteilung", "title": "GitLab-CI-Komponente.", "detail": "Dieselben Prüfungen wie die GitHub Action, für GitLab-Nutzer. Komponentendatei in examples/ci/gitlab; noch nicht auf einem GitLab-Server ausgeführt."},
     "n7-os-packages": {"area": "Verteilung", "title": "Pakete für winget, Scoop und AUR.", "detail": "Installation unter Windows und Arch Linux mit einem Befehl. Scoop-Manifest und AUR-Datei geschrieben, noch nicht veröffentlicht; winget wartet auf eigenständige Programme."},
-    "n8-docker": {"area": "Verteilung", "title": "Docker-Image.", "detail": "Den Review-Server in einem Container betreiben, zum Beispiel neben n8n. Dockerfile in packaging/docker; Browserzugriff nur unter Linux; noch kein veröffentlichtes Image."}
+    "n8-docker": {"area": "Verteilung", "title": "Docker-Image.", "detail": "Den Review-Server in einem Container betreiben, zum Beispiel neben n8n. Dockerfile in packaging/docker; Browserzugriff nur unter Linux; noch kein veröffentlichtes Image."},
+    "file-safety": {"area": "Produkt", "title": "Sprachdateien behalten alles.", "detail": "Beim Speichern ändern sich nur die Texte; Kommentare und unbekannte Teile bleiben. check-roundtrip zeigt das vor dem ersten Schreiben, und eine Datei, die etwas verlieren würde, wird nicht geschrieben."}
   },
   "fr": {
     "launch-repo": {"area": "Lancement", "title": "Dépôt public et site web.", "detail": "Sources sur GitHub ; site sur llm-localizator.dev."},
@@ -97,7 +98,8 @@
     "n5-jetbrains": {"area": "Diffusion", "title": "Plugin JetBrains.", "detail": "La liste des textes codés en dur et les vérifications dans PhpStorm, PyCharm et WebStorm. Se compile ; pas encore exécuté dans un IDE ni publié."},
     "n6-gitlab-ci": {"area": "Diffusion", "title": "Composant GitLab CI.", "detail": "Les mêmes vérifications que la GitHub Action, pour les utilisateurs de GitLab. Fichier du composant dans examples/ci/gitlab ; pas encore exécuté sur un serveur GitLab."},
     "n7-os-packages": {"area": "Diffusion", "title": "Paquets winget, Scoop et AUR.", "detail": "Installation sous Windows et Arch Linux en une commande. Manifeste Scoop et fichier AUR écrits, pas encore publiés ; winget attend les binaires autonomes."},
-    "n8-docker": {"area": "Diffusion", "title": "Image Docker.", "detail": "Lancer le serveur de relecture dans un conteneur, par exemple à côté de n8n. Dockerfile dans packaging/docker ; l'accès par navigateur exige Linux ; pas encore d'image publiée."}
+    "n8-docker": {"area": "Diffusion", "title": "Image Docker.", "detail": "Lancer le serveur de relecture dans un conteneur, par exemple à côté de n8n. Dockerfile dans packaging/docker ; l'accès par navigateur exige Linux ; pas encore d'image publiée."},
+    "file-safety": {"area": "Produit", "title": "Les fichiers de messages gardent tout.", "detail": "L’enregistrement ne change que les textes ; les commentaires et les parties inconnues restent. check-roundtrip le montre avant la première écriture, et un fichier qui perdrait quelque chose n’est pas écrit."}
   },
   "pl": {
     "launch-repo": {"area": "Start", "title": "Publiczne repozytorium i strona.", "detail": "Kod źródłowy na GitHubie; strona pod adresem llm-localizator.dev."},
@@ -147,7 +149,8 @@
     "n5-jetbrains": {"area": "Dystrybucja", "title": "Wtyczka JetBrains.", "detail": "Lista tekstów wpisanych w kodzie i sprawdzenia w PhpStorm, PyCharm i WebStorm. Buduje się; jeszcze nieuruchomiona w IDE i nieopublikowana."},
     "n6-gitlab-ci": {"area": "Dystrybucja", "title": "Komponent GitLab CI.", "detail": "Te same sprawdzenia co GitHub Action, dla użytkowników GitLaba. Plik komponentu w examples/ci/gitlab; jeszcze nieuruchomiony na serwerze GitLab."},
     "n7-os-packages": {"area": "Dystrybucja", "title": "Pakiety winget, Scoop i AUR.", "detail": "Instalacja w Windows i Arch Linux jednym poleceniem. Manifest Scoop i plik AUR gotowe, jeszcze nieopublikowane; winget czeka na samodzielne programy."},
-    "n8-docker": {"area": "Dystrybucja", "title": "Obraz Dockera.", "detail": "Uruchomienie serwera przeglądu w kontenerze, na przykład obok n8n. Dockerfile w packaging/docker; dostęp z przeglądarki wymaga Linuksa; brak jeszcze opublikowanego obrazu."}
+    "n8-docker": {"area": "Dystrybucja", "title": "Obraz Dockera.", "detail": "Uruchomienie serwera przeglądu w kontenerze, na przykład obok n8n. Dockerfile w packaging/docker; dostęp z przeglądarki wymaga Linuksa; brak jeszcze opublikowanego obrazu."},
+    "file-safety": {"area": "Produkt", "title": "Pliki z tekstami zachowują wszystko.", "detail": "Zapis zmienia tylko teksty; komentarze i nieznane części zostają. check-roundtrip pokazuje to przed pierwszym zapisem, a plik, który coś by stracił, nie jest zapisywany."}
   },
   "ar": {
     "launch-repo": {"area": "الإطلاق", "title": "المستودع العام والموقع.", "detail": "الشيفرة المصدرية على GitHub؛ الموقع على llm-localizator.dev."},
@@ -197,6 +200,7 @@
     "n5-jetbrains": {"area": "التوزيع", "title": "إضافة JetBrains.", "detail": "قائمة النصوص المكتوبة داخل الشيفرة وعمليات التحقق في PhpStorm وPyCharm وWebStorm. يتم بناؤها، ولم تُشغَّل داخل بيئة تطوير ولم تُنشر بعد."},
     "n6-gitlab-ci": {"area": "التوزيع", "title": "مكوّن GitLab CI.", "detail": "عمليات التحقق نفسها التي في GitHub Action، لمستخدمي GitLab. ملف المكوّن في examples/ci/gitlab، ولم يُشغَّل على خادم GitLab بعد."},
     "n7-os-packages": {"area": "التوزيع", "title": "حزم winget وScoop وAUR.", "detail": "التثبيت على Windows وArch Linux بأمر واحد. كُتب ملف Scoop وملف AUR ولم يُنشرا بعد، أما winget فينتظر الملفات التنفيذية المستقلة."},
-    "n8-docker": {"area": "التوزيع", "title": "صورة Docker.", "detail": "تشغيل خادم المراجعة داخل حاوية، بجانب n8n مثلاً. ملف Dockerfile في packaging/docker، والوصول من المتصفح يتطلب Linux، ولا توجد صورة منشورة بعد."}
+    "n8-docker": {"area": "التوزيع", "title": "صورة Docker.", "detail": "تشغيل خادم المراجعة داخل حاوية، بجانب n8n مثلاً. ملف Dockerfile في packaging/docker، والوصول من المتصفح يتطلب Linux، ولا توجد صورة منشورة بعد."},
+    "file-safety": {"area": "المنتج", "title": "ملفات الرسائل تحتفظ بكل شيء.", "detail": "الحفظ يغيّر النصوص فقط، وتبقى التعليقات والأجزاء غير المعروفة. يعرض check-roundtrip ذلك قبل أول كتابة، ولا يُكتب الملف الذي قد يفقد شيئًا."}
   }
 }

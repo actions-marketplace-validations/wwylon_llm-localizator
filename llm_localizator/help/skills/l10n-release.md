@@ -14,6 +14,10 @@ needed. Fixing what it finds is.
    ```bash
    llm-localizator check-keys
    ```
+   Saving keeps everything in the message files:
+   ```bash
+   llm-localizator check-roundtrip
+   ```
 2. No hardcoded copy is left undecided:
    ```bash
    llm-localizator agent-hardcoded --status
@@ -44,7 +48,7 @@ needed. Fixing what it finds is.
 
 Give the user one short table: each check, pass or fail, and the count behind any fail.
 Then a go / no-go:
-- **No-go** if `check-keys` fails, `validate` has errors in an active locale, or a high or
+- **No-go** if `check-keys` or `check-roundtrip` fails, `validate` has errors in an active locale, or a high or
   medium hardcoded hit is undecided.
 - **Go, with notes** for warnings, normalize fixes, drafts or risky keys. List them, and
   let the user decide.

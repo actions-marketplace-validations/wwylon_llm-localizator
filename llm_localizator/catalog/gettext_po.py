@@ -42,7 +42,7 @@ from ..core.plurals import (
     printf_placeholder_to_icu,
 )
 from .base import Catalog, FlatMessages, Message
-from .io import atomic_write_text
+from .splice import write_like
 
 __all__ = ["GettextPoCatalog", "CONTEXT_SEPARATOR"]
 
@@ -403,10 +403,14 @@ class GettextPoCatalog(Catalog):
         order = gettext_slot_order(locale, nplurals_from_header(plural_forms))
 
         out: list[PoEntry] = [self._header_entry(existing, locale, plural_forms)]
+        loaded = self.load(locale, namespace) if existing else {}
 
         for key, value in messages.items():
             cached = by_key.get(key)
             source = template_by_key.get(key)
+            if cached is not None and loaded.get(key) == value and (cached.msgstr or any(cached.msgstr_plural.values())):
+                out.append(_copy_po_entry(cached))  # unchanged: also keeps forms ICU has no name for
+                continue
             if cached is None:
                 ctxt, msgid = self._split_key(key)
                 entry = PoEntry(msgid=msgid, msgctxt=ctxt)
@@ -450,7 +454,7 @@ class GettextPoCatalog(Catalog):
 
         path.parent.mkdir(parents=True, exist_ok=True)
         try:
-            atomic_write_text(path, render_po(out))
+            write_like(path, render_po(out))
         except Exception:
             self._bust_cache(path)
             raise

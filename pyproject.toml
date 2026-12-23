@@ -6,7 +6,7 @@ build-backend = "hatchling.build"
 # PyPI distribution name. The import package is llm_localizator and the command is
 # llm-localizator; "llm-localize" on PyPI is an unrelated project.
 name = "llm_localizator"
-version = "0.6.12"
+version = "0.6.13"
 description = "Find hardcoded UI strings, draft translations with the right cloud or local LLM, validate catalogues in CI and review them as a human"
 readme = "README.md"
 requires-python = ">=3.12"

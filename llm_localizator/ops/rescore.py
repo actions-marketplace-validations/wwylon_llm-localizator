@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import replace
 
-from ..catalog import ScoreStore, StateStore, build_catalog
+from ..catalog import ScoreStore, StateStore, catalog_for
 from ..catalog.scores import quality_score_of, score_matches_text
 from ..pipeline.run_manifest import RunManifest, config_fingerprint
 from ..pipeline.scoring import PendingScoreItem, rescore_items, score_model_for
@@ -129,9 +129,7 @@ def execute_rescore(
             summary="--stale-only requires --below-score (pair filters to avoid skipping fresh keys)",
         )
     work_cfg = replace(cfg, score_model=model) if model else cfg
-    catalog = build_catalog(
-        work_cfg.catalog_format, work_cfg.root, work_cfg.catalog_path, work_cfg.source_locale,
-    )
+    catalog = catalog_for(work_cfg)
     glossary = load_glossary(work_cfg.glossary_path)
     target_locales = locales or list(work_cfg.active_targets())
     ns_list = namespaces or work_cfg.namespaces_for(catalog)

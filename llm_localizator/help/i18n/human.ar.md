@@ -67,6 +67,7 @@ llm-localizator approach <project> --set hybrid   # who writes the translations
 llm-localizator runtime install <project>         # plain JS apps: the shipped i18n.js ([web] runtime_path)
 # wire the UI: i18n.t('key') / data-i18n (agents follow `help agent` section 3)
 llm-localizator check-keys <project>              # every used key exists; en-XX current
+llm-localizator check-roundtrip <project>         # saving keeps everything in your message files
 llm-localizator translate <project>               # queued (tqdaemon); `tq status` to watch
 llm-localizator validate <project>                # catalogue checks
 llm-localizator validate <project> --changed-only # after a PR: only namespaces touching git changes
@@ -86,6 +87,12 @@ llm-localizator review-risk <project> --locale pl # the translations to read fir
 - `missing`: يستخدم الكود مفتاحًا غير موجود في `en.json`؛ فتعرض الصفحة المفتاح كما هو.
 - `unused`: مفتاح في `en.json` لا يستخدمه شيء.
 - `stale en-XX`: شغّل `llm-localizator pseudo <project> --locale en-XX`.
+
+**`check-roundtrip`.** يجب أن يحافظ حفظ الترجمة على التعليقات والترتيب وكل المحتوى الآخر في ملفات الرسائل.
+- `loses`: لا يُكتب هذا الملف حتى تقرّر. تعمل الملفات الأخرى كالمعتاد. عدّل الملف، أو اقبل الفقدان عبر
+  `[catalog] allow_lossy_writes = true`.
+- `info … kept but not translated`: يحتوي التنسيق على قواعد لا تستطيع الأداة ترجمتها؛ فتبقى كما هي.
+- `plural` (التشيكية والسلوفاكية): حفظ إصدار أقدم صيغة جمع خاطئة. ترجم هذه النصوص من جديد.
 
 **`validate`.** الأخطاء تمنع النشر؛ والتحذيرات تستحق نظرة.
 
@@ -145,7 +152,7 @@ llm-localizator import-review <project> review.csv --locale pl
 
 ```yaml
 - uses: actions/checkout@v4
-- uses: wwylon/llm-localizator/.github/actions/check@v0.4.0
+- uses: wwylon/llm-localizator/.github/actions/check@v0.6.13
   with:
     # fail-on-hardcoded: "true"
     # hardcoded-args: "--changed-only --format json"
@@ -156,7 +163,7 @@ llm-localizator import-review <project> review.csv --locale pl
 ```yaml
 repos:
   - repo: https://github.com/wwylon/llm-localizator
-    rev: v0.4.0
+    rev: v0.6.13
     hooks:
       - id: llm-localizator-validate
       # - id: llm-localizator-hardcoded   # --changed-only; needs git
@@ -171,6 +178,7 @@ llm-localizator validate <project> --changed-only   # only namespaces touching g
 llm-localizator agent-hardcoded <project> --changed-only --format json
 llm-localizator runtime check <project>   # the shipped i18n.js is current and unedited
 llm-localizator check-keys <project>      # no missing keys, en-XX not stale
+llm-localizator check-roundtrip <project> # 1 = saving would lose something in a message file
 ```
 
 جميع المدخلات ومسارات العمل ذات المسارين: `docs/ci.md`. خطوة CI التي يجب أن تتسامح مع
@@ -189,6 +197,9 @@ llm-localizator check-keys <project>      # no missing keys, en-XX not stale
 - **اللغات المجمّدة** تُظهر أخطاء V01 «missing» كثيرة. هذا متوقّع؛ فهي لفحص التخطيط.
 - **نصوص الخادم ليست في كتالوجاتك.** تظهر رسائل الواجهة البرمجية بوصفها *dynamic* في
   التقرير، وتحتاج إلى تعديل على الخادم.
+- **«… is not written: saving would lose …»** يتخطّى التشغيل هذا الملف وينتهي برمز الخروج 1؛ وتُكتب الملفات الأخرى.
+  راجع `check-roundtrip` في القسم 4.
+- **تنفد ميزانية السحابة أثناء التشغيل.** النصوص المكتملة محفوظة، والباقي ينتظر التشغيل التالي.
 
 ## 7. أين توجد الأشياء
 

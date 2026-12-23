@@ -25,4 +25,4 @@ Catalogue formats (`[catalog] format`): `properties`.
 1. Scan: `llm-localizator agent-hardcoded`. Java uses the shared literal detector plus the sink table above; JSP and Freemarker templates are read as templates.
 2. A hit is real when the literal reaches a sink above. Annotations (`@Query`, `@RequestMapping`), constants (`static final String`) and logs are skipped.
 3. Fix by adding a key to `messages.properties`; run `llm-localizator adopt`, then `llm-localizator validate` (placeholders V02).
-4. `.properties` files do not carry comments for translators in the catalogue model: put the context in `context_dir` notes instead.
+4. Comments in `.properties` files are kept when a text is saved, but the model does not see them: put the context in `context_dir` notes instead.

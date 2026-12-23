@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import tomlkit
 
-from ..catalog import build_catalog
+from ..catalog import catalog_for
 from ..catalog.io import atomic_write_text
 from ..projects import ProjectConfig
 from ..projects.config import PLACE_POLICIES
@@ -17,9 +17,7 @@ __all__ = ["op_places"]
 
 
 def _rows(cfg: ProjectConfig, catalog=None) -> list[dict]:
-    cat = catalog or build_catalog(
-        cfg.catalog_format, cfg.root, cfg.catalog_path, cfg.source_locale,
-    )
+    cat = catalog or catalog_for(cfg)
     rows = []
     for ns in cfg.namespaces_for(cat):
         keys = len(cat.load(cfg.source_locale, ns))

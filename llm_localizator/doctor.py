@@ -256,10 +256,10 @@ def _config_checks(cfg, ctx: dict) -> list[Check]:
 
 
 def _catalog_checks(cfg, ctx: dict) -> list[Check]:
-    from .catalog import build_catalog
+    from .catalog import catalog_for
 
     try:
-        catalog = build_catalog(cfg.catalog_format, cfg.root, cfg.catalog_path, cfg.source_locale)
+        catalog = catalog_for(cfg)
         namespaces = cfg.namespaces_for(catalog)
         keys = sum(len(catalog.load(cfg.source_locale, ns)) for ns in namespaces)
     except Exception as exc:
@@ -528,6 +528,15 @@ def consumer_checks(cfg) -> list[Check]:
         out.extend(Check("locale-files", "warn", w) for w in catalog_reach_warnings(cfg))
     except Exception as exc:  # noqa: BLE001 - a doctor never crashes
         out.append(Check("locale-files", "warn", f"locale file check failed: {exc}"))
+    try:  # ADR-194: a save must not lose what the engine does not model
+        from .ops.roundtrip import op_check_roundtrip
+
+        r = op_check_roundtrip(cfg)
+        if r.data["files"]:
+            out.append(Check("roundtrip", "ok" if r.ok else "warn",
+                             r.summary if r.ok else f"{r.summary}; see `llm-localizator check-roundtrip`"))
+    except Exception as exc:  # noqa: BLE001 - a doctor never crashes
+        out.append(Check("roundtrip", "warn", f"round-trip check failed: {exc}"))
     if getattr(cfg, "web_runtime_path", ""):
         from .ops.web_runtime import op_runtime
 

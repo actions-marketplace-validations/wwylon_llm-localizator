@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import Counter
 
-from ..catalog import StateStore, build_catalog
+from ..catalog import StateStore, catalog_for
 from ..catalog.mutation_lock import project_mutation_lock
 from ..catalog.state import is_protected, now_iso
 from ..core.hash import src_hash
@@ -99,9 +99,7 @@ def op_adopt(cfg: ProjectConfig, req: AdoptRequest) -> OpResult:
     Does not rewrite catalogue files. Does not refresh stale keys (those stay
     in the agent backlog for retranslation).
     """
-    catalog = build_catalog(
-        cfg.catalog_format, cfg.root, cfg.catalog_path, cfg.source_locale,
-    )
+    catalog = catalog_for(cfg)
     namespaces = resolve_namespaces(req.namespace, req.namespaces)
     gaps = list(
         iter_catalogue_gaps(

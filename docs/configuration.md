@@ -31,6 +31,7 @@ the clone; sidecars follow `data_home`).
 | `skip_keys` | `[]` | Keys never translated — brand names, identifiers. |
 | `skip_namespaces` | `[]` | Namespace, and every child, never translated. `admin` skips `admin/users`. |
 | `standard` | `"icu"` | Message syntax. `po` and `android-xml` may only use `icu`. JSON, YAML, and ARB may use any registered standard. See [adding-a-parser.md](adding-a-parser.md). |
+| `allow_lossy_writes` | `false` | A file that would lose content when saved is refused (ADR-194). `true` writes it anyway. See `check-roundtrip`. |
 
 Supported formats, with the aliases you may use instead:
 

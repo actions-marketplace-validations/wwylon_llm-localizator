@@ -11,7 +11,8 @@ Reads and writes PHP files of the form:
     ];
 
 Keys are flattened to dotted notation on load (``nested.child``).
-Save reconstructs nesting via :func:`unflatten_messages`.
+Save replaces only the literals that changed; comments, order and layout stay. The
+result is parsed again before it is written.
 
 Typical path template (Laravel convention):
 
@@ -23,8 +24,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from .base import Catalog, FlatMessages, warn_comments_lost
-from .io import atomic_write_text
+from .base import Catalog, FlatMessages
+from .splice import apply_edits, indent_at, line_span, newline_of, read_source, write_source
 
 __all__ = ["PhpArrayCatalog"]
 
@@ -85,7 +86,7 @@ _PREAMBLE_RE = re.compile(
 )
 
 
-def _tokens(text: str) -> list[tuple[str, str]]:
+def _tokens(text: str, spans: list[tuple[int, int]] | None = None) -> list[tuple[str, str]]:
     body = text
     start = next((m.start() for m in _PREAMBLE_RE.finditer(body) if m.group("ret")), -1)
     if start < 0:
@@ -101,13 +102,23 @@ def _tokens(text: str) -> list[tuple[str, str]]:
         if kind in ("ws", "comment"):
             continue
         out.append((kind, m.group(0)))
+        if spans is not None:
+            spans.append(m.span())
         if kind == "punct" and m.group(0) == ";":
             break
     return out
 
 
+class _Layout:
+    """Token numbers of every entry: ``leaves[trail] = (key, value, last)``, ``arrays[trail] = (key, open, close)``."""
+
+    def __init__(self) -> None:
+        self.leaves: dict[tuple[str, ...], tuple[int, int, int]] = {}
+        self.arrays: dict[tuple[str, ...], tuple[int, int, int]] = {}
+
+
 def _parse_tokens(
-    tokens: list[tuple[str, str]], paths: dict[str, tuple[str, ...]] | None = None
+    tokens: list[tuple[str, str]], paths: dict[str, tuple[str, ...]] | None = None, layout: _Layout | None = None
 ) -> FlatMessages:
     pos = 0
 
@@ -131,21 +142,28 @@ def _parse_tokens(
             parts.append(_php_literal(take("str")))
         return "".join(parts)
 
-    def array(prefix: str, out: FlatMessages, trail: tuple[str, ...] = ()) -> None:
+    def array(prefix: str, out: FlatMessages, trail: tuple[str, ...] = (), key_at: int = 0) -> None:
         nonlocal pos
+        open_at = pos
         take("open")
         while True:
             kind, _val = peek()
             if kind == "close":
+                if layout is not None:
+                    layout.arrays[trail] = (key_at, open_at, pos)
                 pos += 1
                 return
+            at = pos
             key = string_expr()
             take("arrow")
             full = f"{prefix}.{key}" if prefix else key
             if peek()[0] == "open":
-                array(full, out, (*trail, key))
+                array(full, out, (*trail, key), at)
             else:
+                value_at = pos
                 out[full] = string_expr()
+                if layout is not None:
+                    layout.leaves[(*trail, key)] = (at, value_at, pos - 1)
                 if paths is not None:
                     paths[full] = (*trail, key)
             if peek() == ("punct", ","):
@@ -225,6 +243,66 @@ def _render_php(messages: FlatMessages, paths: dict[str, tuple[str, ...]]) -> st
     return "\n".join(lines)
 
 
+_COMMA = re.compile(r"\s*,")
+_SIDE_COMMENT = re.compile(r"[ \t]*(?://|#)[^\r\n]*")
+
+
+def _splice_php(text: str, messages: FlatMessages, paths: dict[str, tuple[str, ...]]) -> str:
+    spans: list[tuple[int, int]] = []
+    tokens = _tokens(text, spans)
+    layout = _Layout()
+    current = _parse_tokens(tokens, None, layout)
+    nl = newline_of(text)
+    edits: list[tuple[int, int, str]] = []
+    gone: set[tuple[str, ...]] = set()
+    for trail, (_key, first, last) in layout.leaves.items():
+        flat = ".".join(trail)
+        if flat not in messages:
+            gone.add(trail)
+        elif current[flat] != messages[flat]:
+            edits.append((spans[first][0], spans[last][1], _php_quote(messages[flat])))
+    known = {".".join(trail) for trail in layout.leaves}
+    added = [paths.get(k) or tuple(k.split(".")) for k in sorted(messages) if k not in known]
+    # An array that loses its last text goes as a whole.
+    for trail in sorted(layout.arrays, key=len, reverse=True):
+        children = [t for t in (*layout.leaves, *layout.arrays) if len(t) == len(trail) + 1 and t[:-1] == trail]
+        if trail and children and all(t in gone for t in children) and not any(a[:len(trail)] == trail for a in added):
+            gone.add(trail)
+    for trail in gone:
+        if any(trail[:n] in gone for n in range(1, len(trail))):
+            continue
+        key, _start, last = layout.leaves.get(trail) or layout.arrays[trail]
+        end = spans[last][1]
+        if comma := _COMMA.match(text, end):
+            end = comma.end()
+        if side := _SIDE_COMMENT.match(text, end):
+            end = side.end()
+        edits.append((*line_span(text, spans[key][0], end), ""))
+
+    groups: dict[tuple[str, ...], dict] = {}
+    for trail in added:
+        home = next(trail[:n] for n in range(len(trail) - 1, -1, -1) if trail[:n] in layout.arrays)
+        node = groups.setdefault(home, {})
+        for part in trail[len(home):-1]:
+            node = node.setdefault(part, {})
+            if not isinstance(node, dict):
+                raise ValueError(f"key {'.'.join(trail)!r} collides with a scalar key")
+        node[trail[-1]] = messages[".".join(trail)]
+    for home, tree in groups.items():
+        _key, _open, close = layout.arrays[home]
+        kind, value = tokens[close - 1]
+        if kind != "open" and value != ",":
+            edits.append((spans[close - 1][1], spans[close - 1][1], ","))
+        lines = _render_php_value(tree, 0)[1:-1]
+        at = spans[close][0]
+        pad = indent_at(text, at, "\0")
+        if pad == "\0":  # "]" stands on the line of its last entry
+            edits.append((at, at, " " + " ".join(line.strip() for line in lines)))
+        else:
+            edits.append((at - len(pad), at - len(pad), "".join(pad + line + nl for line in lines)))
+    return apply_edits(text, edits)
+
+
 class PhpArrayCatalog(Catalog):
     """Laravel/Symfony PHP array message files."""
 
@@ -238,30 +316,37 @@ class PhpArrayCatalog(Catalog):
     def _parse_file(path: Path) -> FlatMessages:
         if not path.exists():
             return {}
-        return _parse_php(path.read_text(encoding="utf-8"))
+        return _parse_php(read_source(path)[0])
 
     def save(self, locale: str, namespace: str | None, messages: FlatMessages) -> None:
         path = self.path_for(locale, namespace)
+        text, encoding = read_source(path) if path.is_file() else ("", "utf-8")
         if path.is_file():
-            bad = _unparsed_entries(path.read_text(encoding="utf-8"))
+            bad = _unparsed_entries(text)
             if bad:
                 raise ValueError(
                     f"{path}: {len(bad)} entr{'y' if len(bad) == 1 else 'ies'} the PHP "
                     f"adapter cannot read (first: {bad[0][:60]!r}); refusing to rewrite "
                     "the file and drop them"
                 )
-        warn_comments_lost(
-            path, "php-array",
-            lambda t: bool(re.search(r"^\s*(//|#|/\*)", t, re.MULTILINE)),
-        )
         paths: dict[str, tuple[str, ...]] = {}
         # The source gives the shape of new keys; the file itself wins.
         for known in (self.path_for(self.source_locale, namespace), path):
             if known.is_file():
                 try:
-                    _parse_tokens(_tokens(known.read_text(encoding="utf-8")), paths)
+                    _parse_tokens(_tokens(read_source(known)[0]), paths)
                 except _PhpSyntax:
                     pass  # an unreadable source only loses the shape hint
-        payload = _render_php(messages, paths)
-        atomic_write_text(path, payload)
+        payload = ""
+        if text:
+            try:
+                payload = _splice_php(text, messages, paths)
+                if _parse_php(payload) != messages:
+                    payload = ""
+            except _PhpSyntax:
+                payload = ""
+        if not payload:
+            self._rewritten(path, re.findall(r"^\s*(?://|#|/\*).*", text, re.MULTILINE))
+            payload = _render_php(messages, paths).replace("\n", newline_of(text))
+        write_source(path, payload, encoding)
         self._bust_cache(path)

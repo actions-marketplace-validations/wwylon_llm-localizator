@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from ..catalog import build_catalog
+from ..catalog import catalog_for
 from ..catalog.io import atomic_write_text
 from ..core.hash import src_hash
 from ..projects import ProjectConfig
@@ -27,9 +27,7 @@ def _path(cfg: ProjectConfig, name: str) -> Path:
 
 
 def _snapshot(cfg: ProjectConfig, namespaces: list[str] | None, keys: list[str] | None) -> dict:
-    catalog = build_catalog(
-        cfg.catalog_format, cfg.root, cfg.catalog_path, cfg.source_locale,
-    )
+    catalog = catalog_for(cfg)
     wanted_ns = set(namespaces) if namespaces else None
     wanted_keys = set(keys) if keys else None
     rows: dict[str, str] = {}

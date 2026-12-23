@@ -639,7 +639,7 @@ The page is a thin client over these endpoints:
 | `GET /api/messages?...&detail=minimal\|full` | rows; default **`minimal`** (context/score signals loaded via `/api/messages/row` on focus) |
 | `GET /api/messages/row?project=&locales=&namespace=&key=` | full detail for one key |
 | `GET /api/findings?project=&locale=&namespace=&keys=&full=` | validation findings; `keys=ns:key,...` for page scope; `full=1` for filter “has problems” |
-| `POST /api/save` | `{project, locale, namespace, key, value, provider?, model?, verified_by?}` → `{ok}` or `{ok: false, error}` |
+| `POST /api/save` | `{project, locale, namespace, key, value, provider?, model?, verified_by?}` → `{ok}` or `{ok: false, error}`. HTTP 409 when the text changed meanwhile (`expectedValue`), or when saving would lose content of the file (ADR-194; `error` says what) |
 | `POST /api/add-locale` | `{project, locale, model?}` → `{ok}` |
 | `GET /api/ui-locales` | `{locales: ["en", "de", "pl", ...]}` — available UI translations |
 | `GET /api/screens?project=&ns=&key=&locale=` | Captured places of one key in the source locale and `locale`: `{rows: [{locale, page, image, regions, context, findings, stale}]}` (ADR-170) |

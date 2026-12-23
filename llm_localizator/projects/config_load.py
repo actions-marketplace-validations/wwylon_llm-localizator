@@ -571,7 +571,7 @@ def _parse_roles(locales: dict, path: Path) -> dict[str, LocaleRole]:
 #: Known keys per top-level section; anything else is a config error (M3: data, not a wall of calls).
 _KNOWN_KEYS: dict[str, frozenset[str]] = {
     "project": frozenset({"data_home", "display_name", "name", "source_locale"}),
-    "catalog": frozenset({"format", "namespaces", "path", "skip_keys", "skip_namespaces", "source_branch", "standard"}),
+    "catalog": frozenset({"allow_lossy_writes", "format", "namespaces", "path", "skip_keys", "skip_namespaces", "source_branch", "standard"}),
     "locales": frozenset({"asap", "fallbacks", "frozen", "length_sensitive", "models", "pivots", "prompt_family", "providers", "roles", "targets"}),
     "prompt": frozenset({"audience", "catalogue_semantic", "context_dir", "description", "domain", "examples_file", "family", "glossary", "glossary_conflict", "glossary_domains", "glossary_shared", "localize", "models", "register", "style_preset", "style_presets", "styles", "tm_dir", "tm_semantic", "tm_shared", "tm_write", "ui_context"}),
     "state": frozenset({"dir", "flags", "history", "scores"}),
@@ -911,6 +911,7 @@ def load_config(path: str | Path, *, engine_override: str | None = None) -> Proj
         data_home=data_home,
         catalog_format=catalog.get("format", "json-nested"),
         catalog_standard=str(catalog.get("standard") or "icu"),
+        allow_lossy_writes=_bool("allow_lossy_writes", catalog.get("allow_lossy_writes"), False, path, "catalog"),
         catalog_path=catalog.get("path", "messages/{locale}/{namespace}.json"),
         namespaces=catalog.get("namespaces", "*"),
         skip_keys=set(_string_list("skip_keys", catalog.get("skip_keys"), path, "catalog")),

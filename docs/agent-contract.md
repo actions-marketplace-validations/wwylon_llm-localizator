@@ -8,7 +8,7 @@ it relies on.
 
 | Surface | How | Result |
 |---|---|---|
-| CLI | `llm-localizator <command> … --format json` (or `--json` on `guide`, `approach`, `engine`, `doctor`, `check-keys`) | JSON on stdout, exit code as the process status |
+| CLI | `llm-localizator <command> … --format json` (or `--json` on `guide`, `approach`, `engine`, `doctor`, `check-keys`, `check-roundtrip`) | JSON on stdout, exit code as the process status |
 | Web | `POST /api/ops/<command>` on the local server, with the `X-LLM-Token` header | JSON body |
 | MCP | `llm-localizator mcp` tools (`localization_status`, `agent_backlog`, `check_keys`, `hardcoded_status`, `validate_catalogue`, …) | JSON text |
 
@@ -42,7 +42,7 @@ Branch on `ok`, `exit_code` and `data`. Never on `summary` or `lines`.
 
 These only read, or write inside the engine's own data home:
 
-`guide`, `status`, `validate`, `check-keys`, `agent-backlog`, `agent-hardcoded` (report only),
+`guide`, `status`, `validate`, `check-keys`, `check-roundtrip`, `agent-backlog`, `agent-hardcoded` (report only),
 `explain-scan`, `approach` (without `--set`), `engine list|recommend|show`, `estimate-cost`,
 `review-risk`, `glossary-learn` (without `write`), `doctor`, `help`.
 

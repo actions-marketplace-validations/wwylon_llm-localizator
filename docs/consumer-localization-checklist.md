@@ -23,6 +23,7 @@ missing keys, cost, next commands) and changes nothing; add `--submit` to enqueu
 - [ ] `[scan] adapter` is a real scanner (`raw-js`, `source`, `next-intl`,
       `react-intl`), and `[scan] src_dirs` points at UI source, not docs or tests.
 - [ ] `llm-localizator doctor <name>` shows the right root and data home (ADR-112).
+- [ ] `llm-localizator check-roundtrip <project>` exits 0: saving keeps everything in the message files.
 - [ ] Local or hybrid on a GPU host: `llm-localizator init --taskqueue` + `tq sync`.
 
 ## 2. Wire the app

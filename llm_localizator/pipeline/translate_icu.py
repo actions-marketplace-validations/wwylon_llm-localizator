@@ -32,8 +32,14 @@ _EXPLANATION_PREFIX_RE = re.compile(
 )
 
 
-def _clean_llm_output(text: str) -> str:
-    """Drop prompt echoes and keep a single-line fragment translation."""
+def _clean_llm_output(text: str, source: str = "") -> str:
+    """Drop prompt echoes and keep a single-line fragment translation (all lines when the source has several)."""
+    if "\n" in source.strip():
+        lines = text.strip().split("\n")
+        while lines and (not lines[0].strip() or lines[0].strip().lower().startswith(
+                ("fragment:", "icu fragment:", "string to translate:"))):
+            lines.pop(0)
+        return _EXPLANATION_PREFIX_RE.sub("", "\n".join(lines)).strip()
     for line in text.splitlines():
         line = line.strip()
         if not line:
@@ -57,12 +63,13 @@ def _bill_cloud(cfg, provider, locale: str, model: str) -> None:
     record_provider_spend(cfg, provider, locale, model=model)
 
 
-def _safe_glue_output(source_fragment: str, translated: str) -> str:
-    """Keep glue safe — never let the model inject placeholder syntax."""
-    if "{" in translated and "{" not in source_fragment:
-        return source_fragment
-    if "}" in translated and "}" not in source_fragment:
-        return source_fragment
+def _safe_glue_output(source_fragment: str, translated: str) -> str | None:
+    """*translated*, or None when the model injected placeholder syntax: the next strategy then runs.
+
+    Returning the source fragment here left English inside the translation (code health A6).
+    """
+    if any(brace in translated and brace not in source_fragment for brace in "{}"):
+        return None
     return translated
 
 
@@ -94,7 +101,7 @@ def _complete_span(
     except ProviderError:
         _fragment_cache[cache_key] = None
         return None
-    piece = _clean_llm_output(text or "")
+    piece = _clean_llm_output(text or "", llm_source)
     out = piece or None
     _fragment_cache[cache_key] = out
     return out
@@ -305,6 +312,12 @@ def _translate_icu_decomposed(
                 return None
             piece = restore_placeholders(piece, ph_mask)
             piece = _safe_glue_output(segment, piece)
+            if piece is None:
+                report(f"    WARN: fragment came back with stray braces: {segment.strip()[:60]}")
+                return None
+            if segment.strip().count("\n") != piece.strip().count("\n"):
+                report(f"    WARN: fragment lost or gained a line: {segment.strip()[:60]!r}")
+                return None
             lead = segment[: len(segment) - len(segment.lstrip())]
             trail = segment[len(segment.rstrip()) :]
             piece = f"{lead}{piece.strip()}{trail}"

@@ -18,6 +18,7 @@ def summary_line(result) -> str:
         (len(result.icu_failed), "icu_failed (flagged; ICU message failed whole and by fragments)"),
         (len(result.flagged_low_score), "low-score (queued for improve)"),
         (len(result.held), "held as drafts (below the write floor or not better)"),
+        (len(result.refused), "file(s) not written (saving would lose content; see check-roundtrip)"),
         (len(result.external_edit), "edited outside the run (kept; run adopt)"),
     ):
         if count:

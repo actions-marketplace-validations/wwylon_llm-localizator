@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from contextlib import nullcontext
 
-from ..catalog import build_catalog, needs_translation, state_key
+from ..catalog import catalog_for, needs_translation, state_key
 from ..catalog.mutation_lock import project_mutation_lock
 from ..catalog.state import StateStore
 from ..projects import ProjectConfig
@@ -37,9 +37,7 @@ def op_push_strings(cfg: ProjectConfig, req: PushStringsRequest) -> OpResult:
             summary="strings must be an object",
         )
 
-    catalog = build_catalog(
-        cfg.catalog_format, cfg.root, cfg.catalog_path, cfg.source_locale,
-    )
+    catalog = catalog_for(cfg)
     # A flat catalogue (one file per locale) has the single namespace "" (same rule as web scope checks).
     if not namespace and "" not in catalog.namespaces():
         return OpResult(

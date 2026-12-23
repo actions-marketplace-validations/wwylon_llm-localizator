@@ -342,6 +342,15 @@ def _add_export_import(sub: argparse._SubParsersAction) -> None:
     keys.add_argument("--no-qa", action="store_true", help="Skip the QA-locale (en-XX) staleness check")
     keys.add_argument("--json", action="store_true", help="Print the result as JSON")
 
+    trip = sub.add_parser(
+        "check-roundtrip",
+        help="Does saving keep everything in the message files? Read-only (no LLM)",
+        description="Loads every message file, saves it into a temporary copy and compares the two. "
+                    "Exit 1 when a save would lose something. Nothing in the project is changed.",
+    )
+    add_project_args(trip)
+    trip.add_argument("--json", action="store_true", help="Print the result as JSON")
+
     freeze = sub.add_parser(
         "release-freeze",
         help="Snapshot source hashes for a named release",

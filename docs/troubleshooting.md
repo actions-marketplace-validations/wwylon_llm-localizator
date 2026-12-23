@@ -26,6 +26,14 @@ Narrow it (`--locales`, `--keys`), raise the budget, or wait for next month.
 **`API key missing — set ANTHROPIC_API_KEY …`**
 Export the key in the shell (or the tqdaemon environment) that runs the command.
 
+**`… is not written: saving would lose N item(s) (…)`**
+The file holds something the engine would drop, such as a comment. That file is left as it is; the others are written, and
+the run ends with exit code 1. `llm-localizator check-roundtrip` lists every loss. Change the file, or accept the
+loss with `[catalog] allow_lossy_writes = true` ([configuration.md](configuration.md)). Please report it too: a supported format should keep everything.
+
+**`the first row has no 'key' column … refusing to write it`**
+A CSV catalogue needs a `key` column and commas between the cells. Without them the file is left as it is.
+
 ## A run does nothing
 
 **`(100%) Everything is already translated and up to date.`**
@@ -62,6 +70,13 @@ ambiguous labels.
 **A key keeps coming back after I fixed it by hand**
 Mark it verified or locked in the web editor (`llm-localizator web`, the row's actions).
 Hand edits without a state record also show as `no_state` until you run `adopt`.
+
+**Czech or Slovak plurals show a wrong form for 5 and more**
+Versions before 0.6.13 could write the form for fractions as the third form in `.po` and Qt files. `check-roundtrip` finds
+these texts where the edit history has the original; translate them again with `translate --force --keys …`.
+
+**Android shows two folders for Traditional Chinese**
+`values-zh-rHANT` came from an older version; Android reads `values-b+zh+Hant`. Delete the old folder once the new one exists.
 
 **Low scores on correct translations**
 Back-translation penalises idioms and register. Check `review-risk`, then mark the good

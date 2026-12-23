@@ -11,7 +11,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from ..catalog import build_catalog, catalog_for
+from ..catalog import catalog_for
 from ..pipeline.sync import run_sync
 from ..projects import ProjectConfig
 
@@ -56,9 +56,7 @@ def run_watch(
         while max_cycles is None or cycles < max_cycles:
             sleep(interval)
             cycles += 1
-            catalog = build_catalog(
-                cfg.catalog_format, cfg.root, cfg.catalog_path, cfg.source_locale,
-            )
+            catalog = catalog_for(cfg)
             now = source_signature(cfg, catalog)
             if now == seen:
                 continue

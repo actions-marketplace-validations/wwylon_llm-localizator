@@ -23,6 +23,7 @@ VARIANTS = {
         code="pt-PT",
         name="European Portuguese",
         gettext_plural_forms="nplurals=2; plural=(n != 1);",
+        gettext_three_slots=("one", "many", "other"),  # "many": 1 000 000
         selectable=True,
     ),
     "pt-BR": replace(
@@ -30,6 +31,7 @@ VARIANTS = {
         code="pt-BR",
         name="Brazilian Portuguese",
         gettext_plural_forms="nplurals=2; plural=(n > 1);",
+        gettext_three_slots=("one", "many", "other"),  # "many": 1 000 000
         selectable=True,
     ),
 }

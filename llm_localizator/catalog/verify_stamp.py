@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from ..projects import ProjectConfig
-from . import build_catalog
+from . import catalog_for
 from .history import HistoryStore, make_history_event
 from .mutation_lock import project_mutation_lock
 from .state import StateStore, now_iso
@@ -48,9 +48,7 @@ def verify_translation(
             "provider": provider_before,
             "dry_run": True,
         }
-    catalog = build_catalog(
-        cfg.catalog_format, cfg.root, cfg.catalog_path, cfg.source_locale,
-    )
+    catalog = catalog_for(cfg)
     with project_mutation_lock(cfg):
         store.record(locale, namespace, key, entry)
         store.save(locale)

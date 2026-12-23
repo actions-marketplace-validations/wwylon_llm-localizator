@@ -11,6 +11,8 @@ source. The version is detected per file; new files are written as XLIFF 1.2.
 * ``<note>`` text is the key's note. Inline markup (``<g>``, ``<x/>``, ``<ph>``) is flattened
   to its text when a unit is read; a value rewritten by the engine is plain text.
 * A unit removed from the source is pruned from target files.
+* An id used in several ``<file>`` elements is several texts: their keys are ``file name<EOT>id``. Every other key
+  stays the plain id.
 
 Path template: ``i18n/{namespace}.{locale}.xlf`` (or without ``{namespace}``).
 """
@@ -24,19 +26,14 @@ from xml.sax.saxutils import escape as xml_escape
 from xml.sax.saxutils import quoteattr
 
 from .base import Catalog, FlatMessages, Message
-from .io import atomic_write_text
+from .splice import apply_edits, indent_at, line_span, newline_of, read_source, write_source, xml_spans
 from .xml_safe import xml_fromstring
 
 __all__ = ["XliffCatalog"]
 
-_UNIT_V1 = re.compile(r"[ \t]*<trans-unit\b[^>]*?(?:/>|>.*?</trans-unit>)[ \t]*\r?\n?", re.DOTALL)
-_UNIT_V2 = re.compile(r"[ \t]*<unit\b[^>]*?(?:/>|>.*?</unit>)[ \t]*\r?\n?", re.DOTALL)
+SEP = "\x04"
 _VERSION = re.compile(r"<xliff\b[^>]*\bversion\s*=\s*[\"']([^\"']+)[\"']")
-_TARGET = re.compile(r"<target\b([^>]*?)(?:/>|>.*?</target>)", re.DOTALL)
-_SOURCE_END = re.compile(r"</source>")
-_SEG_OPEN = re.compile(r"<segment\b([^>]*)>")
 _STATE_ATTR = re.compile(r"\s+state\s*=\s*(\"[^\"]*\"|'[^']*')")
-_XMLNS = re.compile(r"\sxmlns:[\w.-]+\s*=\s*(?:\"[^\"]*\"|'[^']*')")
 
 
 def _is_v2(text: str) -> bool:
@@ -69,14 +66,38 @@ def _modelled(unit) -> bool:
             and len(unit.findall("{*}segment")) <= 1)
 
 
-def _header(source: str, target: str | None, name: str) -> str:
+def _file_name(node) -> str:
+    return node.get("original") or node.get("id") or ""
+
+
+def _units(root, v2: bool) -> list[tuple[ET.Element, ET.Element]]:
+    """``(file element, unit element)`` for every unit the engine models, in file order."""
+    files = root.findall("{*}file") or [root]
+    return [(f, u) for f in files for u in f.findall(".//{*}unit" if v2 else ".//{*}trans-unit") if _modelled(u)]
+
+
+def _repeated_ids(root, v2: bool) -> set[str]:
+    """Ids that stand in more than one ``<file>``."""
+    seen: dict[str, set[str]] = {}
+    for file, unit in _units(root, v2):
+        seen.setdefault(unit.get("id") or "", set()).add(_file_name(file))
+    return {uid for uid, names in seen.items() if len(names) > 1}
+
+
+def _file_xml(name: str, source: str, target: str | None, v2: bool, body: str) -> str:
+    if v2:
+        return f"  <file id={quoteattr(name)}>\n{body}  </file>\n"
     attrs = f"original={quoteattr(name)} source-language={quoteattr(source)}"
     if target:
         attrs += f" target-language={quoteattr(target)}"
+    return f'  <file {attrs} datatype="plaintext">\n    <body>\n{body}    </body>\n  </file>\n'
+
+
+def _header(source: str, target: str | None, name: str) -> str:
     return (
         '<?xml version="1.0" encoding="UTF-8"?>\n'
         '<xliff version="1.2" xmlns="urn:oasis:names:tc:xliff:document:1.2">\n'
-        f'  <file {attrs} datatype="plaintext">\n    <body>\n    </body>\n  </file>\n</xliff>\n'
+        f'{_file_xml(name, source, target, False, "")}</xliff>\n'
     )
 
 
@@ -102,32 +123,30 @@ def _render(uid: str, source: str, target: str | None, note: str, v2: bool) -> s
     return out + "      </trans-unit>\n"
 
 
-def _set_text(fragment: str, v2: bool, field: str, value: str) -> str:
-    """Replace the text of ``<source>`` or ``<target>`` in one unit fragment."""
+def _text_edits(text: str, spans, unit, v2: bool, field: str, value: str) -> list[tuple[int, int, str]]:
+    """Replace the text of ``<source>`` or ``<target>`` in one unit."""
     esc = xml_escape(value)
-    if field == "source":
-        return re.sub(r"(<source\b[^>]*>).*?(</source>)", lambda m: m.group(1) + esc + m.group(2),
-                      fragment, count=1, flags=re.DOTALL)
-    found = _TARGET.search(fragment)
-    if found:
-        attrs = _STATE_ATTR.sub("", found.group(1)).rstrip()
+    holder = unit.find("{*}segment") if v2 else unit
+    if holder is None:
+        return []
+    node, source = holder.find(f"{{*}}{field}"), holder.find("{*}source")
+    edits: list[tuple[int, int, str]] = []
+    if v2 and field == "target":
+        at = spans[holder]
+        tag = _STATE_ATTR.sub("", text[at.start: at.open_end])
+        edits.append((at.start, at.open_end, tag[:-1].rstrip() + ' state="translated">'))
+    if node is None and source is None:
+        return []
+    if node is None:
+        at = spans[source]
         state = "" if v2 else ' state="translated"'
-        return fragment[: found.start()] + f"<target{attrs}{state}>{esc}</target>" + fragment[found.end():]
-    end = _SOURCE_END.search(fragment)
-    if end is None:
-        return fragment
-    state = "" if v2 else ' state="translated"'
-    nl = "\r\n" if "\r\n" in fragment else "\n"
-    indent = re.search(r"([ \t]*)<source\b", fragment)
-    pad = indent.group(1) if indent else "        "
-    return fragment[: end.end()] + f"{nl}{pad}<target{state}>{esc}</target>" + fragment[end.end():]
-
-
-def _mark_v2_state(fragment: str) -> str:
-    def swap(match: re.Match) -> str:
-        attrs = _STATE_ATTR.sub("", match.group(1))
-        return f'<segment{attrs} state="translated">'
-    return _SEG_OPEN.sub(swap, fragment, count=1)
+        pad = indent_at(text, at.start, "        ")
+        return [*edits, (at.end, at.end, f"{newline_of(text)}{pad}<target{state}>{esc}</target>")]
+    at = spans[node]
+    tag = text[at.start: at.open_end].rstrip(">").rstrip("/").rstrip()
+    if field == "target":
+        tag = _STATE_ATTR.sub("", tag) + ("" if v2 else ' state="translated"')
+    return [*edits, (at.start, at.end, f"{tag}>{esc}</{field}>")]
 
 
 class XliffCatalog(Catalog):
@@ -136,11 +155,35 @@ class XliffCatalog(Catalog):
     def __init__(self, root, path_template: str, source_locale: str = "en") -> None:
         super().__init__(root, path_template, source_locale)
         self.multi_namespace = "{namespace}" in path_template
+        self._namespace_of: dict[str, str] = {}
+
+    def path_for(self, locale: str, namespace: str | None = None) -> Path:
+        path = super().path_for(locale, namespace)
+        self._namespace_of[str(path)] = namespace or ""
+        return path
 
     def namespaces(self) -> list[str]:
         return self.discover_namespaces()
 
     # ---- reading -----------------------------------------------------------
+
+    def _repeated(self, path: Path, root, v2: bool) -> set[str]:
+        """Ids repeated in this file or in the source file: the key must be the same in every language."""
+        found = _repeated_ids(root, v2)
+        namespace = self._namespace_of.get(str(path))
+        src = self.path_for(self.source_locale, namespace) if namespace is not None else path
+        if src != path and src.exists():
+            try:
+                raw = read_source(src)[0]
+                found |= _repeated_ids(xml_fromstring(raw), _is_v2(raw))
+            except (ET.ParseError, ValueError):
+                pass
+        return found
+
+    @staticmethod
+    def _key(file, unit, repeated: set[str]) -> str:
+        uid = unit.get("id")
+        return f"{_file_name(file)}{SEP}{uid}" if uid in repeated else uid
 
     def _entries(self, path: Path, locale: str) -> dict[str, Message]:
         raw = path.read_text(encoding="utf-8-sig")
@@ -151,11 +194,11 @@ class XliffCatalog(Catalog):
         v2 = _is_v2(raw)
         field = "source" if locale == self.source_locale else "target"
         out: dict[str, Message] = {}
-        for unit in tree.findall(".//{*}unit" if v2 else ".//{*}trans-unit"):
-            if not _modelled(unit):
-                continue
-            uid = unit.get("id")
-            out[uid] = Message(key=uid, value=_field(unit, v2, field), note=_notes(unit))
+        repeated = self._repeated(path, tree, v2)
+        for file, unit in _units(tree, v2):
+            key = self._key(file, unit, repeated)
+            if key not in out:
+                out[key] = Message(key=key, value=_field(unit, v2, field), note=_notes(unit))
         return out
 
     def load_entries(self, locale: str, namespace: str | None = None) -> dict[str, Message]:
@@ -182,66 +225,69 @@ class XliffCatalog(Catalog):
             if src.exists():
                 sources = self._entries(src, self.source_locale)
         if path.exists():
-            text = path.read_text(encoding="utf-8-sig")
-            try:
-                xml_fromstring(text)
-            except ET.ParseError as exc:  # never rewrite a file we cannot read
-                raise ValueError(f"{path} is not valid XLIFF: {exc}") from exc
+            text, encoding = read_source(path)
         else:
-            text = _header(self.source_locale, None if is_source else locale,
-                           namespace or path.stem)
+            text, encoding = _header(self.source_locale, None if is_source else locale, namespace or path.stem), "utf-8"
+        try:
+            root, spans = xml_spans(text)
+        except ET.ParseError as exc:  # never rewrite a file we cannot read
+            raise ValueError(f"{path} is not valid XLIFF: {exc}") from exc
         v2 = _is_v2(text)
         field = "source" if is_source else "target"
         pending = dict(messages)
-        unit_re = _UNIT_V2 if v2 else _UNIT_V1
+        repeated = self._repeated(path, root, v2)
+        if text.startswith("<", spans[root].start) and ":" in text[spans[root].start: spans[root].open_end].split()[0]:
+            raise ValueError(f"{path}: prefixed XLIFF elements are not supported; refusing to rewrite the file")
 
-        # A unit parsed on its own still needs the prefixes its ancestors declare.
-        declared = "".join(dict.fromkeys(_XMLNS.findall(text)))
-        tree = xml_fromstring(text)
-        present = {
-            unit.get("id") for unit in tree.findall(".//{*}unit" if v2 else ".//{*}trans-unit")
-        }
-        for unit in tree.findall(".//{*}unit") if v2 else []:
+        for unit in root.findall(".//{*}unit" if v2 else ".//{*}trans-unit"):
             if not _modelled(unit):
-                pending.pop(unit.get("id"), None)
+                pending.pop(unit.get("id"), None)  # translate="no" or several segments: stays as written
+        edits: list[tuple[int, int, str]] = []
+        seen: set[str] = set()
+        for file, unit in _units(root, v2):
+            key = self._key(file, unit, repeated)
+            if key in seen:
+                continue  # the same id twice in one <file>: only the first is modelled
+            seen.add(key)
+            if key not in messages:
+                span = spans[unit]
+                edits.append((*line_span(text, span.start, span.end), ""))  # no longer in the source: prune
+                continue
+            pending.pop(key, None)
+            if _field(unit, v2, field) != messages[key]:
+                edits += _text_edits(text, spans, unit, v2, field, messages[key])
 
-        def swap(match: re.Match) -> str:
-            frag = match.group(0)
-            try:
-                node = xml_fromstring(f"<w{declared}>{frag.strip()}</w>")[0]
-            except ET.ParseError:
-                return frag
-            if not _modelled(node):
-                return frag  # translate="no" or no id: leave alone
-            uid = node.get("id")
-            if uid not in pending:
-                return ""  # key no longer in the source: prune
-            value = pending.pop(uid)
-            if _field(node, v2, field) == value:
-                return frag
-            frag = _set_text(frag, v2, field, value)
-            if v2 and not is_source:
-                frag = _mark_v2_state(frag)
-            return frag
-
-        text = unit_re.sub(swap, text)
-        stuck = sorted(present & set(pending))
-        if stuck:
-            raise ValueError(f"{path}: cannot rewrite unit {stuck[0]!r}; refusing to add a duplicate")
-        if pending:
-            close = re.search(r"[ \t]*</(?:body|file)>", text) if not v2 else re.search(r"[ \t]*</file>", text)
-            if close is None:
-                raise ValueError(f"{path} has no closing </body>")
-            added = ""
-            for uid, value in pending.items():
-                src = sources.get(uid)
-                if is_source:
-                    added += _render(uid, value, None, "", v2)
-                else:
-                    added += _render(uid, src.value if src else "", value, src.note if src else "", v2)
-            nl = "\r\n" if "\r\n" in text else "\n"
-            if nl != "\n":
-                added = added.replace("\n", nl)
-            text = text[: close.start()] + added + text[close.start():]
-        atomic_write_text(path, text)
+        nl = newline_of(text)
+        groups: dict[str | None, str] = {}
+        for key, value in pending.items():
+            name, sep, uid = key.partition(SEP)
+            origin = sources.get(key)
+            group = name if sep else None
+            groups[group] = groups.get(group, "") + (
+                _render(uid if sep else key, value, None, "", v2) if is_source else
+                _render(uid if sep else key, origin.value if origin else "", value, origin.note if origin else "", v2))
+        files = root.findall("{*}file")
+        for group, added in groups.items():
+            file = next((f for f in files if group is None or _file_name(f) == group), None)
+            if file is None:
+                at = spans[root].close
+                added = _file_xml(group or namespace or path.stem, self.source_locale, None if is_source else locale,
+                                  v2, added)
+            else:
+                body = file if v2 else file.find("{*}body")
+                span = spans[body if body is not None else file]
+                if span.empty:
+                    tag = text[span.start: span.end].rstrip(">").rstrip("/").rstrip()
+                    edits.append((span.start, span.end, f"{tag}>{nl}{added.replace(chr(10), nl)}    </"
+                                  f"{'file' if body is None or v2 else 'body'}>"))
+                    continue
+                at = span.close
+            at -= len(indent_at(text, at, ""))
+            edits.append((at, at, added.replace("\n", nl)))
+        text = apply_edits(text, edits)
+        try:
+            xml_fromstring(text)
+        except ET.ParseError as exc:
+            raise ValueError(f"{path}: refusing to write malformed XML ({exc})") from exc
+        write_source(path, text, encoding)
         self._bust_cache(path)

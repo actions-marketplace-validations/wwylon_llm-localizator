@@ -164,7 +164,9 @@ def resolve_format(fmt: str) -> str:
 
 def catalog_for(cfg) -> Catalog:
     """The project's message catalogue (M3: one call instead of four config fields at 50+ sites)."""
-    return build_catalog(cfg.catalog_format, cfg.root, cfg.catalog_path, cfg.source_locale)
+    catalog = build_catalog(cfg.catalog_format, cfg.root, cfg.catalog_path, cfg.source_locale)
+    catalog.allow_lossy = bool(getattr(cfg, "allow_lossy_writes", False))
+    return catalog
 
 
 def build_catalog(
