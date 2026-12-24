@@ -21,7 +21,7 @@ class ConfigRoutesMixin:
                 loc = row.get("locale")
                 if loc is not None:
                     coverage[str(loc)] = float(row.get("coverage") or 0)
-        except Exception:
+        except Exception:  # noqa: BLE001
             coverage = {}
         payload = settings_view(st.cfg, port=port, coverage=coverage)
         from ..ops.permissions import OPERATIONS, ROLES, role_allowed

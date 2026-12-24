@@ -43,11 +43,29 @@ Cloud needs all three:
 - `[budget] cloud_batch = true` (default) sends multi-batch runs through Anthropic Message
   Batches or OpenAI Batch, at about half price (the ledger records the batch rate). Batches finish in minutes rather than
   seconds. If some items in a batch fail, the ones that succeeded are kept and billed, and
-  only the failed keys are retried.
+  only the failed keys are retried. A batch is remembered in `batches.json` next to the ledger (ids and hashes, no text and no
+  key): see below.
 - `[translate] cloud_batch_size` sends larger batches to hosted models (fewer requests, and
   the shared prompt prefix is cached).
 - Glossary answers and translation-memory hits never reach the model.
 - DeepSeek has no batch API. Its prefix cache and off-peak pricing are what make it cheap.
+
+## When a batch is not ready, or the run stops
+
+A batch is paid for once it is sent, and it goes on at the vendor when your run stops. So the engine never cancels it and never
+sends the same texts again:
+
+- **It takes too long, or the connection breaks:** the run prints `WAITING: … the next run fetches its answers` and leaves those
+  keys for later. Start the same `translate` again; it waits for the same batch.
+- **The run was killed:** the same. Answers that were downloaded but not yet saved are taken again and counted once.
+- **You changed or added some texts meanwhile:** only those are sent (also texts whose note, glossary term or style changed). The cost of answers nobody needs any more
+  still goes into the ledger.
+- **The reply to sending got lost:** the run does not send again. The next run first looks for the batch at the vendor.
+- **`--sync` while a batch is running:** the texts are sent again at the full price, because you asked for them now. The run
+  names the waiting batch.
+
+Answers stay available for 28 days. The cost of a waiting batch enters the ledger when a run finds it finished; until then
+`remaining` does not include it. A call whose cost cannot be known is listed as "unknown", never as a guess.
 
 ## Choosing a model
 

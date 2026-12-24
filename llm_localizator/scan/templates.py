@@ -80,7 +80,11 @@ def _gotmpl(text: str) -> str:
 
 
 _RAZOR_CODE = re.compile(r"@\{|@(?:code|functions)\b")
-_RAZOR_CONTROL = re.compile(r"@(?:if|foreach|for|while|switch|using|else)\b|\}\s*else\b")
+_RAZOR_CONTROL = re.compile(r"@(?:if|foreach|for|while|switch|else)\b|@using\s*\(|\}\s*else\b")
+#: Directives take their whole line: ``@using Shop.Models``, ``@model Cart``, ``@page "/cart"``.
+_RAZOR_DIRECTIVE = re.compile(
+    r"(?m)^[ \t]*@(?:using(?![ \t]*\()|model|inject|inherits|implements|page|namespace|layout|attribute|addTagHelper|"
+    r"removeTagHelper|tagHelperPrefix|typeparam|rendermode|preservewhitespace)(?=\s|$)[^\n]*")
 _RAZOR_EXPR = re.compile(r"@\(.*?\)|@[A-Za-z_][\w.]*(?:\([^)\n]*\))?")
 #: A C# statement on its own line inside a control block: ``var total = items.Count;``, ``count++;``.
 _RAZOR_STATEMENT = re.compile(r"(?m)^[ \t]*+(?![<@])[^<\n]*[=(+-][^<\n]*;[ \t]*$")
@@ -101,10 +105,15 @@ def _razor(text: str) -> str:
     """Code blocks (``@{ }``, ``@code``) are blanked; control blocks keep their markup body (M2: was O(n^2) and blanked
     every ``@if`` body, so the text people see inside conditionals was never scanned)."""
     text = _sub(r"@\*.*?\*@", text, _blank_m)
+    text = _RAZOR_DIRECTIVE.sub(_blank_m, text)
     text = _RAZOR_STATEMENT.sub(_blank_m, text)
     out, i, n = [], 0, len(text)
     closers: set[int] = set()
     while i < n:
+        if text[i] == "@" and i and text[i - 1].isalnum():
+            out.append("@")   # ``help@example.com``: Razor reads an address, too
+            i += 1
+            continue
         if text[i] == "@" and _RAZOR_CODE.match(text, i):
             brace = text.find("{", i)
             end = _brace_end(text, brace) if brace >= 0 else n
@@ -141,7 +150,7 @@ def _blade(text: str) -> str:
     text = _sub(r"@php\b.*?@endphp|<\?php.*?\?>", text, _blank_m)
     text = _sub(r"@(?:lang|trans|choice)\s*\([^)]*\)", text, _slot_m)        # already translated: nothing to say
     text = _sub(r"@(?:section|yield|extends|include|component|push|stack|props|slot)\s*\([^)]*\)", text, _blank_m)
-    text = _sub(r"@[A-Za-z]+\s*(?:\((?:[^()]|\([^()]*\))*\))?", text, _blank_m)  # directives: @if (...), @endforeach
+    text = _sub(r"(?<![\w@])@[A-Za-z]+\s*(?:\((?:[^()]|\([^()]*\))*\))?", text, _blank_m)  # directives: @if (...), @endforeach
     return _sub(r"\{!!.*?!!\}|\{\{.*?\}\}", text, _slot_m)
 
 
@@ -192,7 +201,7 @@ def scan_macro_call_text(rel: str, text: str, result: ScanResult) -> None:
     A string argument that starts with a capital letter and holds a word is a caption; ids (``"stop-button"``), paths and
     URLs are not. The macro's own body only prints ``{{ label }}``, so the caption is written at the call site.
     """
-    from .base import HardcodedString
+    from .base import HardcodedString, line_number
 
     for call in _MACRO_CALL.finditer(text):
         if call.group("name").split(".")[-1] in _MACRO_SKIP:
@@ -202,7 +211,7 @@ def scan_macro_call_text(rel: str, text: str, result: ScanResult) -> None:
             value = " ".join(arg.group("text").split())
             if not value[:1].isupper() or "/" in value or "://" in value or not re.search(r"[^\W\d_]{3,}", value):
                 continue
-            line = text.count("\n", 0, args_start + arg.start("text")) + 1
+            line = line_number(text, args_start + arg.start("text"))
             result.hardcoded.append(HardcodedString(
                 value, rel, line, reason="text passed to a template macro; route it through the catalogue",
                 confidence="medium",

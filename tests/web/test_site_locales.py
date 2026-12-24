@@ -9,6 +9,8 @@ from __future__ import annotations
 import re
 import xml.etree.ElementTree as ET
 
+import pytest
+
 from llm_localizator.web.static_site import ALL_SITE_LOCALES, PAGE_DIRS, SITE_LOCALES, StaticSite, build_site
 
 ALL = StaticSite(locales=ALL_SITE_LOCALES)
@@ -42,6 +44,7 @@ def test_published_sitemap_lists_english_pages_only(tmp_path) -> None:
     assert not any(u.findall("x:link", ns) for u in urls)
 
 
+@pytest.mark.slow
 def test_every_language_gets_every_page_with_hreflang(tmp_path) -> None:
     build_site(tmp_path, ALL)
     for loc in ALL_SITE_LOCALES:
@@ -58,6 +61,7 @@ def test_every_language_gets_every_page_with_hreflang(tmp_path) -> None:
     assert 'dir="rtl"' in (tmp_path / "ar" / "index.html").read_text(encoding="utf-8")
 
 
+@pytest.mark.slow
 def test_translated_page_uses_its_language(tmp_path) -> None:
     build_site(tmp_path, ALL)
     en = (tmp_path / "faq" / "index.html").read_text(encoding="utf-8")
@@ -66,6 +70,7 @@ def test_translated_page_uses_its_language(tmp_path) -> None:
     assert title.search(en).group(1) != title.search(de).group(1)
 
 
+@pytest.mark.slow
 def test_every_format_page_is_built_translated_and_linked(tmp_path) -> None:
     from llm_localizator.catalog import KNOWN_FORMATS
     from llm_localizator.web.marketing_formats import FORMAT_PAGES
@@ -100,6 +105,7 @@ def test_every_roadmap_item_is_translated_in_every_published_language() -> None:
             assert item["detail"] != en[item["id"]], (loc, item["id"])
 
 
+@pytest.mark.slow
 def test_sitemap_lists_every_language_with_alternates(tmp_path) -> None:
     build_site(tmp_path, ALL)
     root = ET.fromstring((tmp_path / "sitemap.xml").read_text(encoding="utf-8"))

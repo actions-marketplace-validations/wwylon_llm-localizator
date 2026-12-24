@@ -87,6 +87,10 @@ llm-localizator review-risk <project> --locale pl # the translations to read fir
 `llm-localizator guide` always tells you the next step, and adapts it to your
 approach.
 
+**Before and after a big run.** `preview <project>` shows which texts a run would translate, why, and the most it can
+cost; `translate <project> --preview ID` then does exactly those. `undo <project> --run last` shows what the last run changed,
+and `--confirm` brings the old texts back. What people changed later stays. Both are in the web app too.
+
 ## 4. Reading the results
 
 **`check-keys`.**
@@ -116,6 +120,7 @@ approach.
 | V49 | error | the app's description leaked into the translation |
 | V50 | error | markup the source lacks (`**`, backticks), or text moved outside an ICU message |
 | V51 | error | a leading symbol (`~`, `≈`, `<`) was dropped or spelled out |
+| V55 | warning | a straight apostrophe right before a placeholder (`d'{name}`): ICU libraries print the braces |
 <!-- /generated:checks -->
 
 **Screenshots** (Runs → Screenshots, or `capture-screens <project>`): each string boxed on the page where it is used, in every language. Open a screenshot to see all its texts; red boxes are translations that do not fit (cut off, sticking out, wrapping more than English). Problems already in English are design issues, not translation ones. The status lists the `improve --keys` command for the strings to shorten. In the editor, *Where this text is used* shows the same boxes. Click a box or a text on a screenshot to fix the translation right there; *Regenerate* recaptures the page (now, or after the capture that is running), and *Add a title and description* names the screen for everyone.
@@ -161,7 +166,7 @@ Every row goes through the same checks as `set`, stamped as a human edit.
 
 ```yaml
 - uses: actions/checkout@v4
-- uses: wwylon/llm-localizator/.github/actions/check@v0.6.13
+- uses: wwylon/llm-localizator/.github/actions/check@v0.6.14
   with:
     # fail-on-hardcoded: "true"
     # hardcoded-args: "--changed-only --format json"
@@ -172,7 +177,7 @@ Every row goes through the same checks as `set`, stamped as a human edit.
 ```yaml
 repos:
   - repo: https://github.com/wwylon/llm-localizator
-    rev: v0.6.13
+    rev: v0.6.14
     hooks:
       - id: llm-localizator-validate
       # - id: llm-localizator-hardcoded   # --changed-only; needs git

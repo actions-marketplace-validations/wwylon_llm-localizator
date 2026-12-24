@@ -5,6 +5,8 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
+import pytest
+
 from llm_localizator.ops.git_scope import git_changed_paths, normalize_repo_paths
 
 
@@ -52,6 +54,7 @@ def test_git_changed_paths_sees_staged_and_unstaged(tmp_path: Path) -> None:
     assert "b.txt" in changed
 
 
+@pytest.mark.slow
 def test_git_changed_paths_since_includes_committed(tmp_path: Path) -> None:
     _git(tmp_path, "init")
     _git(tmp_path, "config", "user.email", "t@example.com")

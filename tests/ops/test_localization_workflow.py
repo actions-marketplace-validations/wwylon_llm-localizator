@@ -92,6 +92,7 @@ def test_doctor_names_the_key_variable_but_never_prints_the_key(monkeypatch) -> 
     assert _key_checks(SimpleNamespace(provider=SimpleNamespace(kind="ollama", api_key_env=None))) == []
 
 
+@pytest.mark.slow
 def test_engine_use_is_an_alias_for_apply(project_root, make_config, make_catalog) -> None:
     cfg, _ = _project(project_root, make_config, make_catalog)
     assert op_engine(cfg, "use", None).summary == op_engine(cfg, "apply", None).summary

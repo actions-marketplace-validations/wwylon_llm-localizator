@@ -18,7 +18,7 @@ ACTIONS = ("plan", "open", "status")
 
 
 def _fail(summary: str, code: int = 64) -> OpResult:
-    return OpResult(ok=False, exit_code=code, command="open-pr", summary=summary, lines=[summary])
+    return OpResult.fail("open-pr", summary, exit_code=code, lines=[summary])
 
 
 def op_open_pr(cfg: ProjectConfig, req: OpenPrRequest, runner: Runner | None = None) -> OpResult:

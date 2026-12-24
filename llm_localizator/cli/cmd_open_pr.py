@@ -9,6 +9,7 @@ import sys
 from ..ops.open_pr import op_open_pr
 from ..ops.types import OpenPrRequest
 from ..projects import resolve
+from .output import print_result
 
 __all__ = ["run"]
 
@@ -26,7 +27,4 @@ def run(args: argparse.Namespace) -> int:
     if not result.ok:
         print(result.summary, file=sys.stderr)
         return result.exit_code
-    print(result.summary)
-    for line in result.lines:
-        print(line)
-    return result.exit_code
+    return print_result(result)

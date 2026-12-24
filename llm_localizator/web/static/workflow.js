@@ -22,10 +22,14 @@
     return name;
   }
 
-  function project() {
+  function selectedProject() {
     var select = document.getElementById("project-select");
     return select && select.value ? select.value : "";
   }
+
+  var page = LLMApi.onPage();
+  /** The project whose workflows are on the screen (code health D7). */
+  function project() { return page.project(); }
 
   function post(path, body) {
     body = body || {};
@@ -1058,8 +1062,9 @@
   }
 
   function load(keep) {
-    var q = project() ? "?project=" + encodeURIComponent(project()) : "";
-    getJson("/api/workflow" + q).then(function (data) {
+    var name = selectedProject();
+    var q = name ? "?project=" + encodeURIComponent(name) : "";
+    page.load(name, getJson("/api/workflow" + q)).then(function (data) {
       if (data.ok === false) { say(data.error || t("wf_load_failed", "Could not load workflows."), true); return; }
       state.workflows = (data.workflows || []).map(function (w) {
         w.script = clone(w.script || []);
@@ -1106,8 +1111,8 @@
   var projSel = document.getElementById("project-select");
   if (projSel) {
     projSel.addEventListener("change", function () {
-      if (!labelsReady || project() === lastProject) return;
-      lastProject = project();
+      if (!labelsReady || selectedProject() === lastProject) return;
+      lastProject = selectedProject();
       stopPoll();
       state.active = ""; state.selected = null; state.slot = null;
       state.undo = []; state.redo = []; state.dirty = false; state.hookDraft = "";
@@ -1124,7 +1129,7 @@
     relabelHead();
     labelsReady = true;
     if (projSel && !projSel.options.length) return;  // its "change" event loads
-    lastProject = project();
+    lastProject = selectedProject();
     load(false);
   });
 })();

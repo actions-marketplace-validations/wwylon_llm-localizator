@@ -11,6 +11,11 @@ Commands find it three ways, in order: a registered project name, an explicit
 CI and fresh clones work with no machine-level state (catalogues still live in
 the clone; sidecars follow `data_home`).
 
+Every setting has one type, listed in `projects/config_schema.py`. An unknown setting, a section that is not a table and a
+value of the wrong type stop the command with exit code 64 and a message such as
+`[prompt] domain must be text in quotes, not 5`. Only the values in `[provider] options` are not checked: they go to the model
+server as they are.
+
 ## Field reference
 
 ### `[project]`
@@ -348,7 +353,7 @@ variables are `LLM_LOCALIZATOR_OPENAI_COMPAT_API_KEY`, then
 | `mode` | `"on_request"` | `on_request` spends only for `--keys` (translate, improve, review, rescore). `dynamic` may send every due string whose ceiling fits the remainder. |
 | `output_expansion` | `2.0` | Output-token multiplier used only for the pre-flight ceiling. |
 | `thinking_tokens` | `1024` | Extra output tokens per request for adaptive-thinking models. Not the model's max output. |
-| `cloud_batch` | `true` | Prefer Anthropic Message Batches / OpenAI Batch (~50% off) when a cloud translate run has multiple LLM batches. DeepSeek has no Batch API. |
+| `cloud_batch` | `true` | Prefer Anthropic Message Batches / OpenAI Batch (~50% off) when a cloud translate run has multiple LLM batches. A later run continues a batch that was not ready ([details](cost-and-budget.md#when-a-batch-is-not-ready-or-the-run-stops)). DeepSeek and custom addresses have no Batch API. |
 | `rates` | none | Optional per-model overrides (`input` / `output` USD per 1M tokens, or `usd_per_million_chars` for `deepl`). |
 
 `estimate-cost` prints `max_usd` (one request per string) and `batch_usd` (one preamble per batch). The recorded bill is actual token usage (including prompt-cache hits when the vendor reports them), not the ceiling. See [ADR-35](decisions/ADR-35-cloud-cost-and-agent-mcp.md) and [ADR-111](decisions/ADR-111-cloud-token-efficiency.md).
@@ -750,6 +755,88 @@ Source code is never edited in any mode (ADR-32, ADR-55).
 | `t_functions` | `[]` | Names of your own translate wrappers (`trKey`, `myT`, `ui.say`): a literal passed to one is already routed, not hardcoded. A dotted name matches its last part too. |
 | `content_globs` | `[]` | Opt-in: files whose text people read although they are not pages, e.g. `["bot/replies/*.yml", "api/openapi.yaml"]`. Markdown, TOML and YAML matching a glob are read by the content scanner (YAML: `title`, `description`, `summary`, `label` … including `>`/`\|` blocks). Off by default because OpenAPI and config YAML are usually developer docs. Markdown under `content/`, `posts/`, `pages/`, `resources/`, `templates/` is read without it. A theme or starter repository ships sample posts there that are demo data, not its UI: add `"content/**"` to `exclude` |
 | `out_dir` | none | Where usage backreference artefacts are written |
+
+## Help in your editor
+
+```bash
+llm-localizator settings-schema            # what it would do
+llm-localizator settings-schema --write    # do it
+```
+
+`--write` puts `.llm-localize.schema.json` next to your settings file and adds the line
+`#:schema ./.llm-localize.schema.json` at its top. Editors that use Taplo (for VS Code: the extension "Even Better TOML") then
+complete setting names, show this page's help on hover and mark unknown settings and wrong types. The rest of the file
+stays as it is. Run it again after an update of llm-localizator. A number in quotes and a choice in capital letters
+still work, but the editor marks them. `llm-localizator settings-schema --json` prints the schema.
+
+## Settings without a table above
+
+| Setting | Default | Notes |
+|-------|---------|-------|
+| `bridge.mode` | `none` | Translate through another language first: `none`, `en` (through English) or `custom` (set `locale`). |
+| `bridge.locale` | none | The language in between, for `mode = "custom"`. |
+| `bridge.model` | none | Model for the step into the language in between. |
+| `bridge.store` | `true` | Keep the text of the language in between. `false` only works when that language is the source language. |
+| `budget.rates` | none | Your own prices per model: `input` and `output` in USD per 1M tokens, or `usd_per_million_chars`. |
+| `catalog.source_branch` | `main` | The branch source texts are synced from. `sync` warns on any other branch. |
+| `engine.id` | none | One switch for provider and models. Settings you write in this file win over it. |
+| `gather.auto_stub` | `false` | Accepted, but has no effect at present. |
+| `git_host.enabled` | `false` | Allow `open-pr` to send catalogue changes as a pull request. |
+| `git_host.kind` | `github` | The git host. Only `github`, through the `gh` program. |
+| `git_host.remote` | `origin` | Git remote to push to. |
+| `git_host.base` | `main` | Branch the pull request goes into. |
+| `git_host.branch_prefix` | `l10n/` | Start of the new branch name. |
+| `locales.fallbacks` | `{}` | Language whose text the web editor shows as a hint when a text is missing: `"pt-BR" = "pt-PT"`. |
+| `locales.length_sensitive` | `["de"]` | Languages where the history also keeps the long text when a text was shortened to fit. |
+| `locales.models` | none | Model per language, and `default` for the rest. |
+| `locales.prompt_family` | none | Prompt instructions per language: `chat` or `mt_chat`. |
+| `locales.providers` | none | Provider per language: the name of a `[providers.<name>]` table. |
+| `locales.roles` | none | Models per language: `primary`, `secondary`, `judge`. |
+| `notify.webhook` | none | Address that gets a message when a run ends, a review waits or the source changed. |
+| `notify.format` | `json` | `json` or `slack`. |
+| `org.use` | `false` | Also read the translation memory and glossary of your organisation. |
+| `org.contribute` | `false` | Also write text approved by people to the memory of your organisation. |
+| `places.default` | `auto` | What happens to texts no other place names: `auto`, `request`, `review` or `never`. |
+| `project.display_name` | none | Name shown in the web editor, up to 120 characters. |
+| `prompt.audience` | none | Who reads the texts, up to 300 characters. `[voice] audience` is the preferred place. |
+| `prompt.description` | none | What the product is, up to 2000 characters. `[voice] description` is the preferred place. |
+| `prompt.glossary_conflict` | `own` | Which term wins when your glossary and a shared one differ: `own`, `shared`, or `flag` to report it. |
+| `prompt.glossary_shared` | none | One path or a list of read-only glossaries used next to your own. |
+| `prompt.localize` | `source` | Language of the prompt: `source`, `target` (translated for every language) or `per-model`. |
+| `prompt.models` | none | Extra prompt text for one model: `text`, and `localize` to translate it. |
+| `prompt.style_preset` | none | Writing style for all languages; the presets are listed under Style presets. |
+| `prompt.style_presets` | none | Writing style per language. |
+| `prompt.styles` | none | Per language: `register` (`informal` or `formal`) and `notes`, up to 500 characters. |
+| `provider.api_key_env` | none | NAME of the environment variable that holds the key. Never the key itself. |
+| `qa.clicks` | none | Per page: what to click before the page is captured. |
+| `qa.wait_for` | none | Per page: the element that shows the page is ready. |
+| `quality.band_approve` | `0.95` | With `judge_model`: from this score a text counts as good. |
+| `quality.band_flag` | `0.90` | With `judge_model`: below this score a text is flagged. |
+| `quality.band_retranslate` | `0.80` | With `judge_model`: below this score `improve` takes the text. |
+| `quality.catalogue_semantic` | `false` | Old place of `[prompt] catalogue_semantic`. |
+| `quality.length_sensitive` | none | Old place of `[locales] length_sensitive`. |
+| `quality.score_provider` | none | Provider that scores, when it differs from the one that translates. |
+| `quality.tiers` | none | Per namespace or key pattern: `human`, `review` or `auto`. |
+| `quality.tm_semantic` | `false` | Old place of `[prompt] tm_semantic`. |
+| `review.escalate_after_days` | `0` | `sync` reports review tickets open longer than this. 0 turns it off. |
+| `review.require_approval_for` | `[]` | Texts by `agent`, `machine` or `imported` that a person must approve before `validate` passes. |
+| `review.sample_percent` | `100` | Share of the texts in the `review` tier that get a ticket. |
+| `scan.directive_aliases` | `true` | Also obey `eslint` and `noqa` comments that switch off a report. |
+| `scan.surfaces` | none | Named parts of the code: `paths`, and `mode` (`fix`, `report` or `ignore`). |
+| `source_policy.source_edits` | `patch` | What `patch` may produce: `never`, `patch` or `agent-branch`. |
+| `source_policy.decisions_in` | `state` | Where scan decisions are kept: `state` or `code`. |
+| `source_policy.target_branch` | `l10n/auto` | Branch for the translated files. |
+| `text_models.namespaces` | none | Model per namespace or pattern. |
+| `text_models.collections` | none | Model per collection. |
+| `text_types.namespaces` | none | Kind of text per namespace or pattern: `ui`, `marketing`, `legal` or `docs`. |
+| `text_types.collections` | none | Kind of text per collection. |
+| `translate.approach` | none | Who translates: `local`, `cloud`, `agent`, `human` or `hybrid`. |
+| `translate.history_compact_every` | `10` | Texts per save. At most this many are lost when a run is killed. |
+| `validate.severity` | none | Per check, for example `V13`: `off`, `warning` or `error`. |
+| `visual.findings_path` | none | File with the findings of the screenshot check. |
+| `web.docs_url` | none | Address of your own copy of these docs, for links from the editor. |
+| `web.overlay_edit` | `false` | Let pages of your app save corrections. |
+| `web.profile` | `false` | Show how long each request of the web editor took. |
 
 ## `[engine]` — one switch for every model (ADR-156)
 

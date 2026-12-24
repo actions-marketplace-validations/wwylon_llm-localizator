@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from ..core.provider_kinds import CLOUD_KINDS
 from .ollama import (
     OllamaProvider,
     missing_model_message,
@@ -73,7 +74,6 @@ def check_ollama_model(cfg, model: str) -> str | None:
     return None
 
 
-_CLOUD = frozenset({"anthropic", "openai", "deepseek", "deepl", "openai_compat"})
 _CLOUD_PREFIXES = ("claude-", "gpt-", "deepseek-", "o1", "o3", "o4")
 
 
@@ -87,7 +87,7 @@ def _misfit(kind: str, model: str | None) -> bool:
     """A local tag sent to a cloud API, or a hosted id sent to Ollama. Unknown shapes pass."""
     if not model or kind in ("ctranslate2", "null", "chaos", "deepl"):
         return False
-    if kind in _CLOUD:
+    if kind in CLOUD_KINDS:
         return ":" in model
     return looks_like_cloud_model(model)
 

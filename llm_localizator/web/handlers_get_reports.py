@@ -18,10 +18,6 @@ _ANALYSIS_LOCKS: OrderedDict = OrderedDict()
 _ANALYSIS_LOCKS_GUARD = threading.Lock()
 _ANALYSIS_REFRESH_MIN_S = 10.0
 _CACHE_CAP = 16
-# Shared TTL helper (Wave 2) — generation bumps clear analysis siblings.
-from .cache_ttl import TtlCache as _TtlCache  # noqa: E402
-
-_HELPER_TTL = _TtlCache(ttl_s=30.0, cap=32)
 
 
 def _cache_put(cache: dict, key, value) -> None:

@@ -5,13 +5,12 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 
-from ..core.icu import is_bare_placeholder_span, split_top_level_segments, top_level_brace_spans
-from ..providers import CompletionRequest, ProviderError, record_provider_spend
+from ..core.icu import is_bare_placeholder_span, read_branches, split_top_level_segments, top_level_brace_spans
+from ..providers import CompletionRequest, ProviderError, metered_complete
 from .prompts import (
     build_fragment_prompt,
     build_icu_span_prompt,
 )
-from ._shared import WorkItem
 
 
 from .placeholder_mask import mask_bare_placeholders, restore_placeholders
@@ -53,16 +52,6 @@ def _clean_llm_output(text: str, source: str = "") -> str:
     return _EXPLANATION_PREFIX_RE.sub("", text.strip()).strip()
 
 
-def _bill_cloud(cfg, provider, locale: str, model: str) -> None:
-    """Record spend for a cloud call that already completed.
-
-    Local kinds and allow_cloud are guarded inside record_provider_spend.
-    Do not re-check remaining budget. A run that started under the cap can
-    keep the same provider after the month is exhausted; those calls still cost.
-    """
-    record_provider_spend(cfg, provider, locale, model=model)
-
-
 def _safe_glue_output(source_fragment: str, translated: str) -> str | None:
     """*translated*, or None when the model injected placeholder syntax: the next strategy then runs.
 
@@ -90,14 +79,13 @@ def _complete_span(
     if cache_key in _fragment_cache:
         return _fragment_cache[cache_key]
     try:
-        text = provider.complete(CompletionRequest(
+        text = metered_complete(cfg, provider, locale, CompletionRequest(
             prompt=prompt,
             model=model,
             timeout_s=cfg.provider.timeout_single_s,
             options={"target_lang": locale, "locale": locale},
             source_texts=[llm_source], target_locale=locale,
         ))
-        _bill_cloud(cfg, provider, locale, model)
     except ProviderError:
         _fragment_cache[cache_key] = None
         return None
@@ -139,24 +127,14 @@ def _select_branches(segment: str) -> tuple[str, list[tuple[str, str]]] | None:
     m = _SELECT_HEAD.match(segment.strip())
     if not m:
         return None
-    rest, out = m.group(2), []
-    i = 0
-    while i < len(rest):
-        km = re.compile(r"\s*([\w=-]+)\s*\{").match(rest, i)
-        if not km:
-            return None if rest[i:].strip() else (m.group(1), out)
-        depth, j = 1, km.end()
-        while j < len(rest) and depth:
-            depth += {"{": 1, "}": -1}.get(rest[j], 0)
-            j += 1
-        if depth:
-            return None
-        body = rest[km.end():j - 1]
-        if any(not is_bare_placeholder_span(span) for span in top_level_brace_spans(body)):
-            return None
-        out.append((km.group(1), body))
-        i = j
-    return m.group(1), out
+    rest = m.group(2)
+    found, stop = read_branches(rest)
+    if rest[stop:].strip():
+        return None
+    bodies = [(b.selector, rest[b.start:b.end]) for b in found]
+    if any(not is_bare_placeholder_span(span) for _, body in bodies for span in top_level_brace_spans(body)):
+        return None
+    return m.group(1), bodies
 
 
 def _translate_select_branches(
@@ -249,7 +227,7 @@ def _translate_icu_whole(
             register=register, style_notes=cfg.style_for(locale, model)[1],
         )
         try:
-            raw = provider.complete(CompletionRequest(
+            raw = metered_complete(cfg, provider, locale, CompletionRequest(
                 prompt=user,
                 system=system,
                 model=model,
@@ -257,7 +235,6 @@ def _translate_icu_whole(
                 options={"target_lang": locale, "locale": locale},
                 source_texts=[payload.source], target_locale=locale,
             ))
-            _bill_cloud(cfg, provider, locale, model)
         except ProviderError as exc:
             report(f"    WARN: ICU whole-message provider error: {exc}")
             return None, reason, True

@@ -80,6 +80,7 @@ def _safe_body(name: str, tmp: Path) -> dict:
         "guide": {"skip_provider": True},
         "init": {"directory": str(tmp), "no_register": True},
         "analytics": {},
+        "batches": {},
         "metrics": {},
         "suggest": {},
         "draft": {"action": "list"},
@@ -199,7 +200,7 @@ def test_manifest_excludes_non_http_ops() -> None:
     for name in ("mcp", "add-locale", "web", "watch", "check", "workflow"):
         assert name not in manifest
     assert _OPS_EXCLUDED == frozenset({"web", "git-merge", "mcp", "add-locale", "watch", "check", "workflow", "quality",
-                                         "runtime", "check-keys", "check-roundtrip", "approach", "localize-project",
+                                         "runtime", "check-keys", "check-roundtrip", "settings-schema", "approach", "localize-project",
                                          "help", "skill", "set", "onboard", "demo", "badge", "compile",
                                          "context-propose", "context-note", "server-copy",
                                          "import-review", "users",
@@ -230,6 +231,7 @@ def test_run_translate_matches_translate_dry_run(ops_project) -> None:
     assert alias.get("ok") is True
 
 
+@pytest.mark.slow
 def test_doctor_and_analytics_hermetic(ops_project) -> None:
     _, cfg = ops_project
     doctor = dispatch_op(cfg, "doctor", {"skip_ollama": True}, actor_role="Admin")

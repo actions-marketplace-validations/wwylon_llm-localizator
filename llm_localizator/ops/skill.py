@@ -72,8 +72,7 @@ _CHECK_MSG = {
 def op_skill(cfg: ProjectConfig, action: str, *, force: bool = False) -> OpResult:
     command = f"skill {action}"
     if action not in SKILL_ACTIONS:
-        return OpResult(ok=False, exit_code=2, command=command,
-                        summary=f"unknown action {action!r} ({'|'.join(SKILL_ACTIONS)})")
+        return OpResult.fail(command, f"unknown action {action!r} ({'|'.join(SKILL_ACTIONS)})", exit_code=2)
     root = Path(cfg.root)
     rows: list[dict] = []
     lines: list[str] = []
@@ -109,8 +108,9 @@ def op_skill(cfg: ProjectConfig, action: str, *, force: bool = False) -> OpResul
                         summary=summary, lines=lines, data=data)
     skipped = [r["name"] for r in rows if r.get("skipped")]
     if skipped:
-        return OpResult(ok=False, exit_code=1, command=command,
-                        summary=f"{len(skipped)} skill file(s) not ours; pass --force: {', '.join(skipped)}",
-                        lines=lines, data=data)
+        return OpResult.fail(
+            command, f"{len(skipped)} skill file(s) not ours; pass --force: {', '.join(skipped)}",
+            lines=lines, data=data,
+        )
     return OpResult(ok=True, exit_code=0, command=command,
                     summary=f"{len(rows)} skills installed under .claude/skills/", lines=lines, data=data)

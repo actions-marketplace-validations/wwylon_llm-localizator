@@ -136,7 +136,7 @@ def _usage_estimate(cfg: ProjectConfig, rows: list[Any], cap: float, remaining: 
 
     try:
         grouped = sources_for_estimate(cfg, EstimateCostRequest())
-    except Exception:  # an unreadable catalogue must not blank the whole page
+    except Exception:  # an unreadable catalogue must not blank the whole page  # noqa: BLE001
         grouped = {}
     items: list[dict[str, Any]] = []
     total_usd = 0.0
@@ -180,7 +180,7 @@ def _usage_estimate(cfg: ProjectConfig, rows: list[Any], cap: float, remaining: 
                 figures, _k, model = quote_locale(cfg, loc, sources, batch_size=10, kind=ref_kind)
                 item["ifCloudUsd"] = round(figures.max_usd, 6)
                 item["ifCloudModel"] = model or CLOUD_DEFAULT_MODEL.get(ref_kind, "")
-            except Exception:
+            except Exception:  # noqa: BLE001
                 item["ifCloudUsd"] = None
         if not row.frozen:
             total_keys += remaining_keys

@@ -163,7 +163,7 @@ class ResponseMixin:
             if store.user_for_session(self._session_token()) is not None:
                 return False
             return bool(store.list_users())
-        except Exception:
+        except Exception:  # noqa: BLE001
             _LOG.warning("account store unreadable; not requiring login", exc_info=True)
             return False  # an unreadable account store must not lock people out of the setup pages
 
@@ -186,7 +186,7 @@ class ResponseMixin:
             return origin
         try:
             overlay = bool(getattr(self._state(self.default_project, check_access=False).cfg, "overlay_edit", False))
-        except Exception:
+        except Exception:  # noqa: BLE001
             _LOG.debug("overlay_edit unknown for %s", self.path, exc_info=True)
             overlay = False
         return origin if overlay else None

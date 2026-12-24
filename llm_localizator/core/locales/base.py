@@ -88,8 +88,9 @@ class LocaleProfile:
     plural_categories: tuple[str, ...] = ("one", "other")
     plural_example: str | None = None
     gettext_plural_forms: str | None = None
-    #: Categories of msgstr[0..2] in files that declare three forms although whole numbers up to 999 need two.
-    gettext_three_slots: tuple[str, ...] = ()
+    #: Categories of msgstr[0..N] in files that declare this many forms, where they differ from ``plural_categories``
+    #: (an old or a special rule in the file's header).
+    gettext_file_slots: tuple[str, ...] = ()
     # Length and layout.
     expansion_band: tuple[float, float] | None = None
     hyphenate: bool = False
@@ -97,6 +98,8 @@ class LocaleProfile:
     decimal_mark: str | None = None
     # Quality checks.
     suspicious_digraphs: frozenset[str] = frozenset()
+    #: Longest ending written straight onto a foreign name (``GitHubissa``, ``GitHubie``). Anything longer is another word.
+    name_ending: int = 0
     inflects: bool = False  # approved glossary terms may appear inflected (V13)
     capitalizes_nouns: bool = False  # nouns keep a capital: never lowercase to match the source
     # Common function words. Used to spot untranslated leftovers of this language (V33).

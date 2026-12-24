@@ -41,13 +41,11 @@ def op_places(
                         data={"places": rows, "default": cfg.places_default,
                               "patterns": dict(cfg.places)})
     if action not in ("set", "unset") or not place.strip():
-        return OpResult(ok=False, exit_code=64, command="places",
-                        summary="usage: places list | set PLACE POLICY | unset PLACE")
+        return OpResult.fail("places", "usage: places list | set PLACE POLICY | unset PLACE", exit_code=64)
     if action == "set" and policy not in PLACE_POLICIES:
-        return OpResult(ok=False, exit_code=64, command="places",
-                        summary=f"policy must be one of {', '.join(PLACE_POLICIES)}")
+        return OpResult.fail("places", f"policy must be one of {', '.join(PLACE_POLICIES)}", exit_code=64)
     if cfg.config_path is None:
-        return OpResult(ok=False, exit_code=1, command="places", summary="no config path")
+        return OpResult.fail("places", "no config path")
     doc = tomlkit.parse(cfg.config_path.read_text(encoding="utf-8"))
     table = doc.get("places")
     if action == "set":
@@ -60,7 +58,7 @@ def op_places(
         summary = f"{place} -> {policy}"
     else:
         if table is None or place not in table:
-            return OpResult(ok=False, exit_code=1, command="places", summary=f"no explicit policy for {place!r}")
+            return OpResult.fail("places", f"no explicit policy for {place!r}")
         del table[place]
         summary = f"{place} policy removed"
     atomic_write_text(cfg.config_path, tomlkit.dumps(doc))

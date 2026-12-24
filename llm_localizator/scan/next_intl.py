@@ -42,7 +42,7 @@ _JSX_WIDGET_WORD = re.compile(
 )
 # Attributes that render to the user.
 _USER_ATTR = re.compile(
-    r"""\b(placeholder|title|alt|aria-label|label)\s*=\s*["']([^"'{}]+?)["']""",
+    r"""\b(placeholder|title|alt|aria-label|label)\s*=\s*(["'])((?:(?!\2)[^{}])+?)\2""",
     re.DOTALL,
 )
 
@@ -84,26 +84,24 @@ class NextIntlScanner(Scanner):
     def scan_file(self, path: Path, lines: list[str], result: ScanResult) -> None:
         rel = relative_posix(path, self.root)
 
-        namespaces: set[str] = set()
-        for line in lines:
-            namespaces.update(_USE_TRANSLATIONS.findall(line))
+        # Calls are read from the whole text: Prettier spreads a long ``t(`` over several lines.
+        text = "\n".join(lines)
+        namespaces: set[str] = set(_USE_TRANSLATIONS.findall(text))
 
         before = len(result.hardcoded)
-        component = "unknown"
+        components = ["unknown"]   # by line: the component a line belongs to
         for lineno, line in enumerate(lines, 1):
             match = _COMPONENT.search(line)
-            if match:
-                component = match.group(1)
-
-            for key in _T_CALL.findall(line):
-                namespace, bare = self._split(key, namespaces)
-                if namespace is None:
-                    continue  # several namespaces in one file and no prefix
-                result.usages.append(Usage(namespace, bare, rel, lineno, component))
-
+            components.append(match.group(1) if match else components[-1])
             self._check_hardcoded(line, rel, lineno, result)
 
-        text = "\n".join(lines)
+        for call in _T_CALL.finditer(text):
+            namespace, bare = self._split(call.group(1), namespaces)
+            if namespace is None:
+                continue  # several namespaces in one file and no prefix
+            lineno = line_number(text, call.start())
+            result.usages.append(Usage(namespace, bare, rel, lineno, components[lineno]))
+
         self._check_multiline_attrs(text, lines, rel, result)
         context_pass(text, rel, result, first_hit=before)
         markup_text_pass(text, rel, result, first_hit=before)
@@ -184,7 +182,7 @@ class NextIntlScanner(Scanner):
                     confidence="medium",
                 ))
 
-        for attr, value in _USER_ATTR.findall(line):
+        for attr, _quote, value in _USER_ATTR.findall(line):
             if "\n" in value:
                 continue
             value = value.strip()
@@ -201,7 +199,7 @@ class NextIntlScanner(Scanner):
         text: str, lines: list[str], rel: str, result: ScanResult,
     ) -> None:
         for match in _USER_ATTR.finditer(text):
-            value = match.group(2)
+            value = match.group(3)
             if "\n" not in value and "\n" not in text[match.start():match.end()]:
                 continue
             lineno = line_number(text, match.start())

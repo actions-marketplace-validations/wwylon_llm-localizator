@@ -5,7 +5,6 @@ Split out of ``server_logic``; that module still re-exports every name here.
 
 from __future__ import annotations
 
-import re
 import subprocess
 
 import tomlkit
@@ -20,6 +19,7 @@ from ..pipeline.recording import record_candidate
 from ..core.quality import score_translation
 from ..projects.context import write_context_entry
 from .api_messages import err_payload
+from .index_cache import web_write
 from .server_logic import (
     AppState,
     _SAFE_NAMESPACE,
@@ -44,6 +44,17 @@ __all__ = [
 ]
 
 
+def _changed_since(st: AppState, locale: str, namespace: str, key: str, expected: str | None) -> dict | None:
+    """The conflict reply when the file no longer holds the text the editor showed."""
+    if expected is None:
+        return None
+    current = st.catalog.load(locale, namespace).get(key, "")
+    if current == expected:
+        return None
+    return {"ok": False, "conflict": True, "current": current,
+            "error": "This string changed since you opened it; review the new value and save again."}
+
+
 def save(st: AppState, locale: str, namespace: str, key: str, value: str,
          *, full_value: str | None = None, full_key: str | None = None,
          trigger: str = "web-edit",
@@ -63,11 +74,9 @@ def save(st: AppState, locale: str, namespace: str, key: str, value: str,
         _validate_scope(st, locale, namespace, write=True)
     except ValueError as exc:
         return {"ok": False, "error": str(exc)}
-    if expected is not None:
-        current = st.catalog.load(locale, namespace).get(key, "")
-        if current != expected:
-            return {"ok": False, "conflict": True, "current": current,
-                    "error": "This string changed since you opened it; review the new value and save again."}
+    conflict = _changed_since(st, locale, namespace, key, expected)
+    if conflict:
+        return conflict
     source = st.catalog.load(st.cfg.source_locale, namespace)
     if key not in source:
         return err_payload("api_err_x_is_not_in_the_source_locale", name=key)
@@ -141,8 +150,14 @@ def save(st: AppState, locale: str, namespace: str, key: str, value: str,
             "errors": [{"id": f.id, "message": f.message, "field": f.field} for f in failures],
         }
 
-    with _WRITE_LOCK:
-      with project_mutation_lock(st.cfg):
+    with web_write(st):
+        # Again under the lock: two saves that passed the check above together must not both win (code health D9).
+        conflict = _changed_since(st, locale, namespace, key, expected)
+        if conflict:
+            return conflict
+        checked_source, source = source[key], st.catalog.load(st.cfg.source_locale, namespace)
+        if source.get(key) != checked_source:
+            return {"ok": False, "error": "The source text changed while saving; look at the new source and save again."}
         old_bucket = _coverage_bucket(st, locale, namespace, key)
         writes_full = full_value is not None and bool(fk) and fk in source
         old_fk_bucket = _coverage_bucket(st, locale, namespace, fk) if writes_full else None
@@ -244,7 +259,6 @@ def save(st: AppState, locale: str, namespace: str, key: str, value: str,
                 except OSError:
                     pass  # the examples file is a convenience; never fail a save over it
             if who:
-                from ..catalog.tm import TranslationMemory
 
                 ctx = st.notes.note(namespace, key)
                 st.cfg.open_tm().approve(
@@ -320,20 +334,19 @@ def set_locked(st: AppState, locale: str, namespace: str, key: str, *, locked: b
     from ..catalog.state import state_key
 
     sk = state_key(namespace, key)
-    with _WRITE_LOCK:
-        with project_mutation_lock(st.cfg):
-            old_bucket = _coverage_bucket(st, locale, namespace, key)
-            bucket = st.store.load(locale)
-            entry = bucket.get(sk)
-            if not isinstance(entry, dict):
-                entry = {}
-                bucket[sk] = entry
-            if locked:
-                entry["locked"] = True
-            else:
-                entry.pop("locked", None)
-            st.store.save(locale)
-            patch_caches_after_save(st, locale, namespace, key, old_bucket=old_bucket)
+    with web_write(st):
+        old_bucket = _coverage_bucket(st, locale, namespace, key)
+        bucket = st.store.load(locale)
+        entry = bucket.get(sk)
+        if not isinstance(entry, dict):
+            entry = {}
+            bucket[sk] = entry
+        if locked:
+            entry["locked"] = True
+        else:
+            entry.pop("locked", None)
+        st.store.save(locale)
+        patch_caches_after_save(st, locale, namespace, key, old_bucket=old_bucket)
     return {"ok": True, "locked": locked, "stateKey": sk}
 
 
@@ -376,22 +389,27 @@ def verify_key(
     verified_by: str | None = None,
     edited_by: str | None = None,
     edited_by_name: str | None = None,
+    expected: str | None = None,
 ) -> dict:
+    """Approve or un-approve one text. ``expected`` is the text the person saw; another one is not approved."""
     from ..ops.verify import verify_translation
 
     who = (verified_by or "web").strip() or "web"
-    result = verify_translation(
-        st.cfg,
-        locale=locale,
-        namespace=namespace,
-        key=key,
-        verified_by=who,
-        verify=verify,
-        edited_by=edited_by,
-        edited_by_name=edited_by_name,
-    )
+    with web_write(st):
+        result = verify_translation(
+            st.cfg,
+            locale=locale,
+            namespace=namespace,
+            key=key,
+            verified_by=who,
+            verify=verify,
+            edited_by=edited_by,
+            edited_by_name=edited_by_name,
+            expected=expected,
+        )
+        if result.get("ok"):
+            patch_caches_after_save(st, locale, namespace, key)
     if result.get("ok"):
-        patch_caches_after_save(st, locale, namespace, key)
         if not result.get("dry_run"):
             log_action(st.cfg, "verify" if verify else "unverify", source="web",
                        user=edited_by_name or edited_by or "", locales=[locale], summary=f"{namespace}.{key}")
@@ -494,7 +512,7 @@ def set_translate_enabled(st: AppState, enabled: bool) -> dict:
                 [*_tq_command(), "stop", f"{st.cfg.name}/{TASK_IDS['translate']}"],
                 capture_output=True, text=True, timeout=10,
             )
-        except Exception:
+        except Exception:  # noqa: BLE001
             pass
     return {"ok": True, "translateEnabled": enabled}
 

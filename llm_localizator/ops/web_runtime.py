@@ -213,7 +213,6 @@ def _qa_findings(cfg: ProjectConfig, catalog, namespaces, source: dict[str, str]
 
 def _write_roles(cfg: ProjectConfig, roles: dict[str, str]) -> None:
     """Key -> UI role, read by translate prompts (ADR-129). Engine data home only."""
-    import json
 
     try:
         out = Path(cfg.data_root()) / "usage" / "roles.json"

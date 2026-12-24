@@ -7,7 +7,6 @@ import json
 import threading
 import time
 
-import pytest
 
 import llm_localizator.web.settings as st_mod
 from llm_localizator.projects.config import NamedProvider

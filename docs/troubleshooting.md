@@ -48,6 +48,10 @@ keys. Run `translate` yourself, which bypasses the floor, or lower `[translate] 
 These values were written outside the engine, and it will not overwrite them. Run
 `adopt` to record them. See [existing-project.md](existing-project.md).
 
+**`WAITING: … batch … is still running` (or: answers could not be downloaded)**
+Nothing is lost and nothing is paid twice. Start the same `translate` again later; it fetches the answers of that batch.
+See [cost-and-budget.md](cost-and-budget.md#when-a-batch-is-not-ready-or-the-run-stops).
+
 **`skipped N queued cloud batch job(s): run aborted`**
 A budget check stopped the run partway. The skipped keys stay pending for the next run.
 
@@ -98,6 +102,10 @@ State lives in the data home on the machine that ran the translations
 **`ollama` not reachable / `connection refused`**
 Start it (`ollama serve`) and check the URL in `[provider] url`. `llm-localizator doctor`
 probes it and names the problem.
+
+**`hit the length limit … the answer was cut off`**
+The model ran out of room, so the answer is incomplete and is not saved. Raise `num_ctx` (or `num_predict`) in
+`[provider.options]`, or lower `[translate] batch_size`.
 
 **Timeouts on the first batch after a model switch**
 Loading weights is slow on small GPUs. The run pins one model per job; split locales that

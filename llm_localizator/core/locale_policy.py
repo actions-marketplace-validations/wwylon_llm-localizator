@@ -41,9 +41,3 @@ class LocalePolicy:
     def script_rule(self) -> str:
         """Prompt fragment; matches ``check_unexpected_script`` policy."""
         return script_prompt_rule(self.locale, self.language)
-
-    def script_check_issues(self, source: str, translated: str) -> list[str]:
-        """Advisory script issues for this locale (V21 family)."""
-        from .script_checks import check_script_issues
-
-        return check_script_issues(source, translated, self.locale)

@@ -64,7 +64,7 @@ def _add_adopt(sub: argparse._SubParsersAction) -> None:
     )
     add_project_args(ad)
     ad.add_argument("--locales", type=_csv, default=None,
-                    help="Locales to adopt (default: all targets, including frozen)")
+                    help="Locales to adopt (default: all active; name a frozen one to include it)")
     ad.add_argument("--namespace", default=None, help="Restrict to one namespace")
     ad.add_argument("--limit", type=int, default=None, help="Max keys to adopt")
     ad.add_argument("--dry-run", action="store_true", help="Report without writing")
@@ -185,6 +185,20 @@ def _add_explain_scan(sub: argparse._SubParsersAction) -> None:
     add_project_args(ex)
     ex.add_argument("target", help="path:line relative to the project root (path alone lists the file's hits)")
     ex.add_argument("--adapter", default=None, help="Scan adapter (default: [scan] adapter)")
+    ex.add_argument("--format", dest="fmt", choices=["text", "json"], default="text")
+
+
+def _add_explain_skip(sub: argparse._SubParsersAction) -> None:
+    """Subcommands: explain-skip."""
+    ex = sub.add_parser(
+        "explain-skip",
+        help="Why a text is or is not translated, per language; without a text, lists the texts the settings leave out",
+    )
+    add_project_args(ex)
+    ex.add_argument("--key", default=None, help="The text, as namespace.key")
+    ex.add_argument("--locales", type=_csv, default=None, help="Languages, comma-separated (default: all)")
+    ex.add_argument("--namespace", default=None, help="Without --key: only this namespace")
+    ex.add_argument("--limit", type=int, default=50, help="Without --key: how many texts to list (default 50)")
     ex.add_argument("--format", dest="fmt", choices=["text", "json"], default="text")
 
 

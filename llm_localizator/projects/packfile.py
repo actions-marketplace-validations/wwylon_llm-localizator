@@ -362,6 +362,29 @@ def _backup(plan: ProjectPlan) -> Path | None:
     return out
 
 
+def _backup_files(plan: ProjectPlan, pack: Path | None) -> Path | None:
+    """A zip of the files that would be replaced and are not in *pack*: a folder given with ``--dest`` belongs to no
+    registered project, so the project backup does not hold it (code health A16)."""
+    held: set[str] = set()
+    if pack is not None:
+        with zipfile.ZipFile(pack) as zf:
+            manifest = json.loads(zf.read(_MANIFEST).decode("utf-8"))
+        held = {r["sha256"] for p in manifest["projects"] for r in p["files"]}
+    loose = []
+    for record in plan.files:
+        target = plan.target(record["path"])
+        if _differs(target, record["sha256"]) and _sha(target.read_bytes()) not in held:
+            loose.append((record["path"], target))
+    if not loose:
+        return None
+    out = registry_home() / "backups" / f"{plan.name}-{datetime.now():%Y%m%d-%H%M%S-%f}-files.zip"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zf:
+        for name, target in loose:
+            zf.write(target, name)
+    return out
+
+
 def _roll_back(done: list[tuple[Path, Path | None]]) -> None:
     for target, previous in reversed(done):
         try:
@@ -402,8 +425,9 @@ def unpack(path: Path, *, project: str | None = None, dest: Path | None = None,
             staged.append(moves)
         done: list[tuple[Path, Path | None]] = []  # (target, its previous content) for the rollback
         backups = [_backup(plan) if replace and plan.clashes else None for plan in plans]
+        extra = [_backup_files(plan, pack) if replace else None for plan, pack in zip(plans, backups)]
         try:
-            for plan, moves, backup in zip(plans, staged, backups):
+            for plan, moves, backup, files in zip(plans, staged, backups, extra):
                 for held, target in moves:
                     target.parent.mkdir(parents=True, exist_ok=True)
                     previous = None
@@ -412,7 +436,8 @@ def unpack(path: Path, *, project: str | None = None, dest: Path | None = None,
                         shutil.copy2(target, previous)
                     done.append((target, previous))
                     shutil.move(str(held), str(target))
-                results.append({**plan.to_dict(), "backup": str(backup) if backup else None})
+                results.append({**plan.to_dict(), "backup": str(backup) if backup else None,
+                                "backup_files": str(files) if files else None})
         except OSError as exc:
             _roll_back(done)
             raise PackError(f"restore failed ({exc}); the previous files were restored") from exc

@@ -31,6 +31,7 @@ _log = logging.getLogger(__name__)
 
 from urllib.parse import urlsplit, urlunsplit
 
+from ..core.provider_kinds import CLOUD_KINDS
 from .config import ProjectConfig
 
 __all__ = [
@@ -145,7 +146,6 @@ def derive_vram(models: set[str], overrides: dict[str, float] | None = None) -> 
     return round(max(table[m] for m in models) + VRAM_HEADROOM_GIB, 1)
 
 
-_CLOUD_KINDS = frozenset({"anthropic", "openai", "deepseek", "deepl", "openai_compat"})
 
 
 def job_runs_on_cloud(cfg: ProjectConfig, job: str, locale: str | None = None) -> bool:
@@ -165,16 +165,16 @@ def job_runs_on_cloud(cfg: ProjectConfig, job: str, locale: str | None = None) -
     score_kind = (score_provider_kind(cfg) or "").lower()
     if job == "translate":
         locales = [locale] if locale else cfg.active_targets()
-        if not locales or any(cfg.provider_kind_for(loc) not in _CLOUD_KINDS for loc in locales):
+        if not locales or any(cfg.provider_kind_for(loc) not in CLOUD_KINDS for loc in locales):
             return False
         if score_kind:
-            return score_kind in _CLOUD_KINDS
+            return score_kind in CLOUD_KINDS
         # Without score_provider a cloud translator scores BT on the cloud only for a hosted score model.
         return looks_like_cloud_model(score_model_for(cfg))
-    if project_kind not in _CLOUD_KINDS:
+    if project_kind not in CLOUD_KINDS:
         return False
     if job in ("improve", "rescore") and score_kind:
-        return score_kind in _CLOUD_KINDS
+        return score_kind in CLOUD_KINDS
     return True
 
 
@@ -274,7 +274,7 @@ def _hosted_scorer(cfg: ProjectConfig, model: str) -> bool:
     from ..pipeline.scoring import score_provider_kind
     from ..providers.preflight import looks_like_cloud_model
 
-    return (score_provider_kind(cfg) or "") in _CLOUD_KINDS or looks_like_cloud_model(model)
+    return (score_provider_kind(cfg) or "") in CLOUD_KINDS or looks_like_cloud_model(model)
 
 
 def _resident_ok_models(cfg: ProjectConfig, job: str, pin: str) -> list[str]:
@@ -306,9 +306,9 @@ def _url_without_userinfo(url: str) -> str:
 
 #: Flags a caller may override for one run, per job (default: locales and dry-run).
 _OVERRIDABLE: dict[str, tuple[str, ...]] = {
-    "agent-hardcoded": ("--adapter", "--limit", "--dry-run"),
+    "agent-hardcoded": ("--adapter", "--limit", "--dry-run", "--paths"),
     "translate": ("--locales", "--model", "--engine", "--batch-size", "--force", "--flagged", "--dry-run", "--namespace",
-                  "--collection", "--ignore-min-keys", "--multi-sample", "--manifest", "--keys", "--only-missing", "--sync"),
+                  "--collection", "--ignore-min-keys", "--multi-sample", "--manifest", "--preview", "--keys", "--only-missing", "--sync"),
     "improve": ("--locales", "--model", "--engine", "--limit", "--dry-run", "--include-rejected"),
     "sync": ("--locales", "--dry-run", "--no-translate", "--strict-branch", "--diff", "--exit-nonzero"),
     "rescore": ("--locales", "--namespace", "--model", "--engine", "--dry-run"),
@@ -545,6 +545,9 @@ def _apply_extra_args(args: list[str], extra: dict[str, str]) -> list[str]:
     """
     out = list(args)
     for flag, value in extra.items():
+        if flag == "--paths":   # takes several values, given here one per line
+            out += [flag, *(json.dumps(p, ensure_ascii=False) for p in str(value).split("\n") if p)]
+            continue
         # json.dumps escapes backslashes and quotes the way a YAML double-quoted scalar
         # reads them (a Windows path broke the blueprint before).
         rendered = None if value == "true" else json.dumps(str(value), ensure_ascii=False)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import threading
 import logging
 
+from ..core.provider_kinds import CLOUD_KINDS
 from .anthropic import AnthropicProvider
 from .base import CompletionRequest, Provider, ProviderError
 from .chaos import ChaosProvider
@@ -35,10 +36,13 @@ __all__ = [
     "project_provider",
     "record_provider_spend",
     "metered_complete",
+    "metered_complete_many",
+    "waiting_answers",
+    "finish_batches",
+    "settle_waiting_batches",
     "complete_for",
 ]
 
-_CLOUD_KINDS = frozenset({"anthropic", "deepl", "openai", "deepseek", "openai_compat"})
 _log = logging.getLogger(__name__)
 _OLLAMA_DEFAULTS = frozenset({
     "http://localhost:11434",
@@ -166,10 +170,10 @@ def _gated_build(project, entry_cfg, kind: str, *, label: str, report=None) -> P
     allow_cloud = bool(getattr(project, "allow_cloud", False))
     # Staying "on the project provider" only helps when that one is local (code health B1).
     no_local = is_paid_cloud(project.provider)
-    if kind in _CLOUD_KINDS and getattr(project, "local_only", False):
+    if kind in CLOUD_KINDS and getattr(project, "local_only", False):
         raise ProviderError(f"{kind} is blocked by [privacy] local_only = true")
     fallback_cfg = project.provider
-    if kind in _CLOUD_KINDS and not allow_cloud:
+    if kind in CLOUD_KINDS and not allow_cloud:
         if no_local:
             raise ProviderError(f"{kind} requires [privacy] allow_cloud = true")
         if report:
@@ -182,7 +186,7 @@ def _gated_build(project, entry_cfg, kind: str, *, label: str, report=None) -> P
         entry_cfg = fallback_cfg
     else:
         budget = float(getattr(project, "budget_monthly_usd", 0) or 0)
-    if kind in _CLOUD_KINDS and budget <= 0:
+    if kind in CLOUD_KINDS and budget <= 0:
         if no_local:
             raise ProviderError(_NO_BUDGET.format(kind=kind))
         if report:
@@ -192,7 +196,7 @@ def _gated_build(project, entry_cfg, kind: str, *, label: str, report=None) -> P
             )
         kind = project.provider.kind or "ollama"
         entry_cfg = fallback_cfg
-    elif kind in _CLOUD_KINDS and budget > 0:
+    elif kind in CLOUD_KINDS and budget > 0:
         remaining = BudgetStore(project.budget_root()).remaining(budget)
         if remaining <= 0:
             if no_local:
@@ -226,9 +230,9 @@ def project_provider(project) -> Provider:
     """Project default provider. Cloud kinds need ``[privacy] allow_cloud`` and a budget (without one, spend is
     neither checked nor recorded)."""
     kind = (project.provider.kind or "ollama").strip().lower()
-    if kind in _CLOUD_KINDS and getattr(project, "local_only", False):
+    if kind in CLOUD_KINDS and getattr(project, "local_only", False):
         raise ProviderError(f"{kind} is blocked by [privacy] local_only = true")
-    if kind in _CLOUD_KINDS and not getattr(project, "allow_cloud", False):
+    if kind in CLOUD_KINDS and not getattr(project, "allow_cloud", False):
         raise ProviderError(
             f"{kind} requires [privacy] allow_cloud = true"
         )
@@ -242,19 +246,20 @@ def project_provider(project) -> Provider:
 
 
 def record_provider_spend(
-    project, provider: Provider, locale: str, *, model: str, possibly_billed: int = 0,
+    project, provider: Provider, locale: str, *, model: str, possibly_billed: int = 0, usage: dict | None = None,
 ) -> None:
     """Meter spend after a cloud completion. The one guard for every caller.
 
     Local providers and projects without ``allow_cloud`` are never metered.
     A model with no known price is counted at the highest published rate and
     reported, so it can only over-count against the cap, never record 0.
+    ``usage`` defaults to what the provider reported for its last call.
     """
     budget = float(getattr(project, "budget_monthly_usd", 0) or 0)
     if budget <= 0 or not getattr(project, "allow_cloud", False):
         return
     kind = (getattr(provider, "kind", "") or "").strip().lower()
-    if kind not in _CLOUD_KINDS:
+    if kind not in CLOUD_KINDS:
         return
     if possibly_billed > 0:
         # Attempts sent and then timed out or cut off (retried or not): the provider may have billed them
@@ -263,8 +268,9 @@ def record_provider_spend(
             locale=locale, model=model, count=possibly_billed,
             note=f"{type(provider).__name__}: sent, no usage returned (timeout or cut off)",
         )
-    usage = provider.usage()
-    if not isinstance(usage, dict):
+    if usage is None:
+        usage = provider.usage()
+    if not isinstance(usage, dict) or not usage:
         return
     from ..catalog.pricing import PricingError, fallback_usd
 
@@ -330,3 +336,87 @@ def metered_complete(project, provider: Provider, locale: str, request: Completi
         record_provider_spend(project, provider, locale, model=request.model,
                               possibly_billed=take_possibly_billed())
     return text
+
+
+def _journal(project, provider: Provider):
+    from .batch_journal import FILE_NAME, BatchJournal
+
+    from ..catalog.pricing import batch_estimate_usd
+
+    provider.batch_journal = BatchJournal(project.budget_root() / FILE_NAME)
+    provider.batch_journal.price = lambda requests: batch_estimate_usd(
+        requests, output_expansion=float(getattr(project, "budget_output_expansion", 2.0) or 2.0),
+        thinking_tokens=int(getattr(project, "budget_thinking_tokens", 1024) or 0),
+        overrides=getattr(project, "budget_rates", None) or None)
+    return provider.batch_journal
+
+
+def _count_batches(project, provider: Provider, journal) -> None:
+    """Put what the runner found out in the ledger, each batch once and under its own model and language."""
+    with _SPEND_LOCK:
+        for record, usage in list(journal.charges.values()):
+            record_provider_spend(project, provider, record["locale"], model=record["model"], usage=usage)
+            journal.update(record, counted=True)
+        for record in journal.lost:
+            record_provider_spend(project, provider, record["locale"], model=record["model"], possibly_billed=1, usage={})
+        journal.charges, journal.lost = {}, []
+
+
+def metered_complete_many(project, provider: Provider, locale: str, requests: list[CompletionRequest]) -> list[str]:
+    """``complete_many`` with every paid answer counted, also when it fails or stops half-way.
+
+    Call :func:`waiting_answers` before it, and :func:`finish_batches` once the answers are saved: until then a new
+    run can take them again for free.
+    """
+    if len(requests) < 2 or not provider.batch_api:
+        return [metered_complete(project, provider, locale, r) for r in requests]
+    journal = provider.batch_journal or _journal(project, provider)
+    try:
+        return provider.complete_many(requests)
+    finally:
+        _count_batches(project, provider, journal)
+
+
+def waiting_answers(
+    project, provider: Provider, wanted: set[str], timeout_s: float, *, settle: bool = True,
+) -> dict[str, tuple[str, int, int]]:
+    """Answers for ``wanted`` item ids that batches of earlier runs hold (``batch.take_waiting``), counted.
+
+    ``settle`` also counts batches nobody needs any more. Raises ``BatchPendingError`` when a needed batch is not ready.
+    """
+    from .batch import settle_batches, take_waiting
+
+    journal = _journal(project, provider)  # a new one: nothing taken for another language is finished with this one
+    if not provider.batch_api or not provider.api_key or not journal.path.exists():
+        return {}
+    service = provider.batch_service()
+    try:
+        found = take_waiting(service, journal, wanted, timeout_s)
+        if settle:
+            settle_batches(service, journal)
+        return found
+    finally:
+        _count_batches(project, provider, journal)
+
+
+def finish_batches(provider: Provider, *, aborted: bool = False) -> None:
+    """The answers of :func:`waiting_answers` and :func:`metered_complete_many` are written to the message files."""
+    journal = getattr(provider, "batch_journal", None)
+    if journal is not None:
+        journal.finish(aborted=aborted)
+
+
+def settle_waiting_batches(project, provider: Provider) -> list[str]:
+    """Count batches an earlier run left behind, for a run that sends none itself. Returns those still running."""
+    from .batch import settle_batches
+
+    service = getattr(provider, "batch_service", None)
+    if service is None or not getattr(provider, "batch_api", False) or not getattr(provider, "api_key", ""):
+        return []
+    journal = _journal(project, provider)
+    if not journal.path.exists():
+        return []
+    try:
+        return settle_batches(service(), journal)
+    finally:
+        _count_batches(project, provider, journal)

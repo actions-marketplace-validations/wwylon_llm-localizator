@@ -65,12 +65,14 @@
     apply.addEventListener("click", function () {
       var keys = Array.prototype.map.call(out.querySelectorAll("input[type=checkbox]:checked"), function (b) { return b.dataset.key; });
       if (!keys.length) return;
+      var seen = {};
+      rows.forEach(function (r) { seen[r.namespace + "." + r.key] = r.before; });
       if (!window.confirm(
         uiT("ed_replace_confirm", "Replace in {n} string(s) of {locale}? They are saved as your edits.")
           .replace("{n}", String(keys.length))
           .replace("{locale}", state.locale),
       )) return;
-      post("/api/ops/find-replace", Object.assign(base(), { keys: keys, confirm: true })).then(function (res) {
+      post("/api/ops/find-replace", Object.assign(base(), { keys: keys, expected: seen, confirm: true })).then(function (res) {
         out.replaceChildren(el("p", "", res.summary || res.error || uiT("ed_done", "done")));
         apply.disabled = true;
         refreshList();
@@ -81,20 +83,20 @@
     bar.parentNode.insertBefore(panel, bar.nextSibling);
   }
 
-  // One request per selected text. Shows how many failed and why; resolves to the failed ones, so they stay
-  // selected (code health D4).
-  function postEach(ids, path, bodyFor) {
+  // The selected texts together, 200 a request. Shows how many failed and why; resolves to the failed ones, so
+  // they stay selected (code health D4).
+  function postSelected(ids, path, body, itemFor) {
     var failed = {};
     var first = "";
-    function fail(id, why) {
-      failed[id] = true;
-      first = first || String(why || "failed");
-    }
-    return Promise.all(ids.map(function (id) {
-      return post(path, bodyFor(id.split("\t"))).then(function (data) {
-        if (!data || data.ok === false || data.error) fail(id, data && data.error);
-      }).catch(function (err) { fail(id, (err && err.message) || err); });
-    })).then(function () {
+    return window.LLMApi.apiPostItems(path, Object.assign({ project: state.project }, body), ids.map(function (id) {
+      var parts = id.split("\t");
+      return Object.assign({ namespace: parts[0], key: parts[1] }, itemFor ? itemFor(id) : {});
+    })).then(function (results) {
+      results.forEach(function (result, i) {
+        if (result.ok !== false && !result.error) return;
+        failed[ids[i]] = true;
+        first = first || String(result.error || "failed");
+      });
       var n = Object.keys(failed).length;
       // On the bar, not in the list: the refresh that follows redraws the list and would wipe it.
       state.bulkError = n ? n + "/" + ids.length + ": " + first : "";
@@ -148,8 +150,8 @@
     approve.setAttribute("aria-keyshortcuts", "A");
     approve.addEventListener("click", function () {
       var locale = state.locale;
-      postEach(keys, "/api/verify", function (parts) {
-        return { locale: locale, namespace: parts[0], key: parts[1], verify: true };
+      postSelected(keys, "/api/verify", { locale: locale, verify: true }, function (id) {
+        return { expectedValue: state.seenText[id] };  // approve only the text that was on the screen
       }).then(function (failed) {
         if (state.locale === locale) state.selected = failed;
         refreshList();
@@ -275,10 +277,7 @@
     bar.appendChild(improve);
     bar.appendChild(translate);
     function setLocked(locked) {
-      var locale = state.locale;
-      postEach(keys, "/api/lock", function (parts) {
-        return { locale: locale, namespace: parts[0], key: parts[1], locked: locked };
-      }).then(function () { refreshList(); });
+      postSelected(keys, "/api/lock", { locale: state.locale, locked: locked }).then(function () { refreshList(); });
     }
     var lock = el("button", "btn", uiT("ed_lock", "Lock"));
     lock.type = "button";

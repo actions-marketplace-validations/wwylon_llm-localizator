@@ -50,6 +50,17 @@ def _foreign_words(locale: str) -> tuple[tuple[str, frozenset[str]], ...]:
     )
 
 
+@lru_cache(maxsize=256)
+def _languages_of_words(locale: str) -> dict[str, tuple[int, ...]]:
+    """``word -> positions in _foreign_words``: one lookup per word instead of one pass per language."""
+    out: dict[str, tuple[int, ...]] = {}
+    for i, (_code, words) in enumerate(_foreign_words(locale)):
+        for word in words:
+            if len(word) > 1:
+                out[word] = (*out.get(word, ()), i)
+    return out
+
+
 @lru_cache(maxsize=1)
 def _known_letters() -> frozenset[str]:
     return frozenset("".join(p.letters for p in all_profiles()))
@@ -88,7 +99,7 @@ def check_wrong_language(source: str, translated: str, locale: str) -> str | Non
     base = _base(locale)
     if base == "en" or locale.lower().endswith("-xx"):
         return None
-    if base not in _CJK_LOCALES:
+    if base not in _CJK_LOCALES and not translated.isascii():
         stray = [c for c in translated if c.isalpha() and char_script(c) == "cjk" and c not in source]
         if stray:
             return f"wrong language for {locale}: Chinese/Japanese/Korean text {''.join(stray[:8])!r}"
@@ -126,10 +137,15 @@ def check_wrong_language(source: str, translated: str, locale: str) -> str | Non
     best_code = ""
     best: set[str] = set()
     best_all: frozenset[str] = frozenset()
-    for code, foreign_words in _foreign_words(locale):
-        hits = {w for w in new if len(w) > 1 and w in foreign_words}
-        if len(hits) > len(best):
-            best_code, best, best_all = code, hits, profile(code).stopwords
+    languages = _languages_of_words(locale)
+    found: dict[int, set[str]] = {}
+    for w in new:
+        for i in languages.get(w, ()):
+            found.setdefault(i, set()).add(w)
+    if found:
+        first = max(sorted(found), key=lambda i: len(found[i]))  # the first of the languages with the most hits
+        best_code = _foreign_words(locale)[first][0]
+        best, best_all = found[first], profile(best_code).stopwords
     # Only words the other language lacks count for the target: "para" proves neither es nor pt.
     own = sum(w in target.stopwords and w not in best_all for w in lowered)
     evidence = best | odd if target.stopwords else odd

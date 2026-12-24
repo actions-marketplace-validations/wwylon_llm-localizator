@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 
 from llm_localizator.ops.dispatch import dispatch_op
 from llm_localizator.ops.documents import document_source_texts, documents_dir

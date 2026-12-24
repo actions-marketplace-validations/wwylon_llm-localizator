@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from .android_xml import AndroidXmlCatalog, android_qualifier, locale_from_qualifier
+from .android_xml import AndroidXmlCatalog, android_qualifier
 from .arb import ArbCatalog
 from .base import Catalog, FlatMessages, Message
 from .csv_catalog import CsvCatalog

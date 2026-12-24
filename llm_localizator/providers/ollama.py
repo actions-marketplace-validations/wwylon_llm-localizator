@@ -17,13 +17,14 @@ that window.
 
 from __future__ import annotations
 
+import http.client
 import json
 import socket
 import time
 import urllib.error
 import urllib.request
 
-from .base import CompletionRequest, Provider, ProviderError
+from .base import CompletionRequest, OutputLimitError, Provider, ProviderError
 
 __all__ = ["OllamaProvider", "model_installed", "missing_model_message"]
 
@@ -89,6 +90,7 @@ class OllamaProvider(Provider):
         )
         deadline = time.monotonic() + max(1, int(request.timeout_s))
         parts: list[str] = []
+        done_reason: str | None = None  # None: the stream stopped before the model said it was done
         try:
             # Initial connect / first-byte budget; per-read deadlines tighten below.
             with urllib.request.urlopen(req, timeout=request.timeout_s) as response:
@@ -112,6 +114,7 @@ class OllamaProvider(Provider):
                     if piece:
                         parts.append(str(piece))
                     if chunk.get("done"):
+                        done_reason = str(chunk.get("done_reason") or "stop")
                         break
         except urllib.error.HTTPError as exc:
             # HTTPError is a URLError subclass; handle it first so a missing
@@ -129,12 +132,20 @@ class OllamaProvider(Provider):
             raise ProviderError(
                 f"{ollama_unreachable_message(self.base_url)} ({exc})"
             ) from exc
-        except (TimeoutError, socket.timeout, OSError) as exc:
+        except (TimeoutError, socket.timeout, OSError, http.client.HTTPException) as exc:
             # Closing the response (exiting ``with``) signals Ollama to abort.
             raise ProviderError(
                 f"{ollama_unreachable_message(self.base_url)} ({exc})"
             ) from exc
 
+        if done_reason is None and parts:
+            raise ProviderError(f"Ollama at {self.base_url} stopped in the middle of an answer")
+        # A caller that sets num_predict itself (the warm-up) asked for a short answer.
+        if done_reason == "length" and "num_predict" not in request.options:
+            raise OutputLimitError(
+                f"Ollama model {request.model!r} hit the length limit (num_predict or num_ctx in "
+                "[provider.options]); the answer was cut off"
+            )
         text = _strip_leading_think("".join(parts).strip())
         if not text:
             raise ProviderError("Ollama returned an empty response")
@@ -151,14 +162,14 @@ class OllamaProvider(Provider):
         try:
             with urllib.request.urlopen(req, timeout=10) as response:
                 response.read()
-        except Exception:
+        except Exception:  # noqa: BLE001
             return
 
     def health_check(self) -> bool:
         try:
             with urllib.request.urlopen(self.tags_url, timeout=3) as response:
                 return response.status == 200
-        except Exception:
+        except Exception:  # noqa: BLE001
             return False
 
     def ensure_ready(self, model: str, *, report=None) -> None:

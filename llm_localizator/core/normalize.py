@@ -14,11 +14,15 @@ from __future__ import annotations
 
 import re
 
+from .icu import read_branches
 from .locales import profile
 
 __all__ = ["normalize_candidate", "NORMALIZE_STEPS"]
 
-NORMALIZE_STEPS = ("first_line", "quotes", "icu_quotes", "plural_fill", "ellipsis", "symbol", "case")
+#: ``d'{name}``: ICU prints a brace after a straight apostrophe as it stands. ``d’{name}`` is right in every library.
+_ELISION = re.compile(r"(?<![\w'’])([^\W\d_]{1,8})'(?=\{)")
+
+NORMALIZE_STEPS = ("first_line", "quotes", "icu_quotes", "apostrophe", "plural_fill", "ellipsis", "symbol", "case")
 #: "~{t}" spelled out by the model ("Około {t}") -> the symbol back (ADR-130).
 _SYMBOL_WORDS = {
     "~": ("około", "ok.", "circa", "ca.", "etwa", "environ", "aprox.", "approx.", "about"),
@@ -120,22 +124,11 @@ _PLURAL_HEAD = re.compile(r"\{\s*(\w+)\s*,\s*plural\s*,")
 
 def _plural_branches(text: str, start: int) -> tuple[int, dict[str, tuple[int, int]]] | None:
     """For the plural opening at ``start``: (end, {category: (body_start, body_end)})."""
-    i = text.index(",", text.index(",", start) + 1) + 1
-    branches: dict[str, tuple[int, int]] = {}
-    while i < len(text):
-        m = re.compile(r"\s*(=?\w+)\s*\{").match(text, i)
-        if not m:
-            end = text.find("}", i)
-            return (end + 1, branches) if end >= 0 and not text[i:end].strip() else None
-        depth, j = 1, m.end()
-        while j < len(text) and depth:
-            depth += {"{": 1, "}": -1}.get(text[j], 0)
-            j += 1
-        if depth:
-            return None
-        branches[m.group(1)] = (m.end(), j - 1)
-        i = j
-    return None
+    found, stop = read_branches(text, text.index(",", text.index(",", start) + 1) + 1)
+    end = text.find("}", stop)
+    if end < 0 or text[stop:end].strip():
+        return None
+    return end + 1, {b.selector: (b.start, b.end) for b in found}
 
 
 def _fill_plural_categories(out: str, locale: str) -> str:
@@ -197,6 +190,11 @@ def normalize_candidate(source: str, text: str, locale: str) -> tuple[str, list[
     if unquoted != out:
         out = unquoted
         steps.append("icu_quotes")
+    if "'{" in out and "'{" not in source:
+        curly = _ELISION.sub(r"\1’", out)
+        if curly != out:
+            out = curly
+            steps.append("apostrophe")
     filled = _fill_plural_categories(out, locale)
     if filled != out:
         out = filled

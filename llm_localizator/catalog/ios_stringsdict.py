@@ -21,7 +21,8 @@ import plistlib
 import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
-from xml.sax.saxutils import escape as xml_escape
+from ..core.icu import brace_end, read_branches
+from ..core.xmltext import escape as xml_escape
 
 from .base import Catalog, FlatMessages
 from .splice import apply_edits, indent_at, line_span, newline_of, read_source, write_source, xml_spans
@@ -54,41 +55,21 @@ def _entry_to_icu(entry: object) -> str | None:
     return _TOKEN_RE.sub(lambda _m: f"{{{var}, plural, {branches}}}", fmt, count=1)
 
 
+_PLURAL_BLOCK_RE = re.compile(r"\s*([A-Za-z_][A-Za-z0-9_]*)\s*,\s*plural\s*,(.*)$", re.S)
+
+
 def _find_plural_block(icu: str) -> tuple[int, int, str, str] | None:
     """(start, end, var, body) of the first top-level ``{var, plural, ...}``."""
-    depth = 0
-    start = -1
-    for i, ch in enumerate(icu):
-        if ch == "{":
-            if depth == 0:
-                start = i
-            depth += 1
-        elif ch == "}":
-            depth -= 1
-            if depth == 0 and start >= 0:
-                inner = icu[start + 1 : i]
-                m = re.match(r"\s*([A-Za-z_][A-Za-z0-9_]*)\s*,\s*plural\s*,(.*)$", inner, re.S)
-                if m:
-                    return start, i + 1, m.group(1), m.group(2)
-                start = -1
+    start = icu.find("{")
+    while start >= 0 and (end := brace_end(icu, start)) >= 0:
+        if m := _PLURAL_BLOCK_RE.match(icu[start + 1:end]):
+            return start, end + 1, m.group(1), m.group(2)
+        start = icu.find("{", end)
     return None
 
 
 def _split_branches(body: str) -> dict[str, str]:
-    out: dict[str, str] = {}
-    pos = 0
-    while True:
-        m = re.compile(r"\s*(=\d+|\w+)\s*\{").match(body, pos)
-        if not m:
-            break
-        depth = 1
-        j = m.end()
-        while j < len(body) and depth:
-            depth += {"{": 1, "}": -1}.get(body[j], 0)
-            j += 1
-        out[m.group(1)] = body[m.end() : j - 1]
-        pos = j
-    return out
+    return {b.selector: body[b.start:b.end] for b in read_branches(body)[0]}
 
 
 def _apple_categories(key: str, branches: dict[str, str]) -> dict[str, str]:

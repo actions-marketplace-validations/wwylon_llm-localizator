@@ -107,9 +107,9 @@ def op_hardcoded_hunt(
         "step": "pseudo", "ok": pseudo.ok, "summary": pseudo.summary,
     })
     if not pseudo.ok:
-        return OpResult(
-            ok=False, exit_code=pseudo.exit_code, command="hardcoded-hunt",
-            summary=pseudo.summary, lines=lines, data=data,
+        return OpResult.fail(
+            "hardcoded-hunt", pseudo.summary,
+            exit_code=pseudo.exit_code, lines=lines, data=data,
         )
 
     exp = resolve_experiments_dir(cfg)
@@ -125,10 +125,7 @@ def op_hardcoded_hunt(
         )
         lines.append(msg)
         data["steps"].append({"step": "crawl", "ok": False, "detail": msg})
-        return OpResult(
-            ok=False, exit_code=1, command="hardcoded-hunt",
-            summary=msg, lines=lines, data=data,
-        )
+        return OpResult.fail("hardcoded-hunt", msg, lines=lines, data=data)
     elif qa_cfg is not None:
         return _qa_crawl(cfg, exp, lines, data, no_serve=no_serve, skip_static=skip_static)
     else:
@@ -140,17 +137,14 @@ def op_hardcoded_hunt(
             hint = out or "crawl failed"
             if "playwright" in hint.lower() or code == 127:
                 hint += " — install Playwright/Chromium for experiments (ADR-27)."
-            return OpResult(
-                ok=False, exit_code=code or 1, command="hardcoded-hunt",
-                summary=hint, lines=lines, data=data,
-            )
+            return OpResult.fail("hardcoded-hunt", hint, exit_code=code or 1, lines=lines, data=data)
         code, out = _run_script(exp / "intersect.py", [], cwd=cfg.root)
         lines.append(out or f"intersect exit {code}")
         data["steps"].append({"step": "intersect", "ok": code == 0, "exit": code})
         if code != 0:
-            return OpResult(
-                ok=False, exit_code=code or 1, command="hardcoded-hunt",
-                summary=out or "intersect failed", lines=lines, data=data,
+            return OpResult.fail(
+                "hardcoded-hunt", out or "intersect failed",
+                exit_code=code or 1, lines=lines, data=data,
             )
         leftovers = cfg.root / "reports" / "hardcoded_visible" / "leftovers.json"
         intersect = cfg.root / "reports" / "hardcoded_visible" / "intersect.md"
@@ -198,8 +192,7 @@ def _qa_crawl(cfg: ProjectConfig, exp: Path, lines: list[str], data: dict, *,
             hint += " — install Playwright/Chromium for experiments (ADR-27)."
         elif no_serve and "not reachable" in hint:
             hint += " — start the app, or pass --serve to run [qa] start."
-        return OpResult(ok=False, exit_code=code or 1, command="hardcoded-hunt",
-                        summary=hint, lines=lines, data=data)
+        return OpResult.fail("hardcoded-hunt", hint, exit_code=code or 1, lines=lines, data=data)
     data["qa_report"] = str(out_dir)
     summary_file = out_dir / "summary.json"
     if summary_file.is_file():

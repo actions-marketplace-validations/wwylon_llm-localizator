@@ -1,6 +1,5 @@
 """Apple .stringsdict adapter: plural entries round-trip through ICU."""
 
-import pytest
 
 from llm_localizator.catalog import build_catalog
 

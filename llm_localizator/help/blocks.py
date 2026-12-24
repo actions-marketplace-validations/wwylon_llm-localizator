@@ -39,6 +39,7 @@ HUMAN_CHECKS: dict[str, str] = {
     "V49": "the app's description leaked into the translation",
     "V50": "markup the source lacks (`**`, backticks), or text moved outside an ICU message",
     "V51": "a leading symbol (`~`, `≈`, `<`) was dropped or spelled out",
+    "V55": "a straight apostrophe right before a placeholder (`d'{name}`): ICU libraries print the braces",
 }
 AGENT_CHECKS: dict[str, tuple[str, str]] = {
     "V01": ("key missing in a target locale", "`translate`, or `agent-backlog` then `set`"),
@@ -56,6 +57,7 @@ AGENT_CHECKS: dict[str, tuple[str, str]] = {
     "V49": ("project description leaked into the output", "`cycle --repair`"),
     "V50": ("invented markup, or text moved outside an ICU message", "`set` the plain text"),
     "V51": ("leading symbol dropped or spelled out", "`set` with the symbol"),
+    "V55": ("an apostrophe quotes the placeholder after it", "`set` with ’ or two apostrophes"),
 }
 
 

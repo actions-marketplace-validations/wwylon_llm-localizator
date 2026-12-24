@@ -32,38 +32,17 @@ from .review import op_review
 from .scan import op_scan
 from .status import op_status
 from .sync import op_sync
-from .tm import op_concordance, op_tm_export, op_tm_import
-from .glossary import op_glossary_export, op_glossary_import
-from .source_ops import op_glossary_propose, op_impact, op_pseudo
 from .translate import op_translate
-from .terminology import op_term_report
-from .release import op_release_diff, op_release_freeze
 from .estimate_cost import op_estimate_cost
-from .analytics import op_analytics
 from .metrics import op_metrics
 from .open_pr import op_open_pr
-from .org import op_org
-from .screenshot_link import op_screenshot_link
-from .source_diff import op_source_diff
-from .apply_near import op_apply_near
-from .draft import op_draft
-from .find_replace import op_find_replace
-from .task import op_task
-from .discuss import op_discuss
-from .bulk_clear import op_bulk_clear
-from .placeholder_rename import op_rename_placeholder
-from .scan_decide import op_scan_decide
-from .source_review import op_flag_source, op_source_review_queue
-from .suggest import op_suggest
 from .types import (
-    request_from_mapping,
     AdoptRequest,
     AgentBacklogRequest,
     AgentHardcodedRequest,
     ApplyRequest,
     BakeoffRequest,
     PatchRequest,
-    AnalyticsRequest,
     MetricsRequest,
     DocumentsRequest,
     ExportRequest,
@@ -78,30 +57,10 @@ from .types import (
     ScanRequest,
     StatusRequest,
     VerifyRequest,
-    ApplyNearRequest,
-    DraftRequest,
     OpenPrRequest,
-    ScreenshotLinkRequest,
-    FindReplaceRequest,
-    TaskRequest,
-    DiscussRequest,
-    BulkClearRequest,
-    PlaceholderRenameRequest,
-    ScanDecideRequest,
-    FlagSourceRequest,
-    SourceReviewQueueRequest,
-    SuggestRequest,
     SyncRequest,
-    TmExportRequest,
-    TmImportRequest,
-    GlossaryExportRequest,
-    GlossaryImportRequest,
-    PseudoRequest,
-    ConcordanceRequest,
-    TranslateRequest,
     EstimateCostRequest,
     ValidateRequest,
-    parse_csv_list,
     resolve_namespaces,
 )
 from .validate import op_validate
@@ -133,6 +92,7 @@ from .dispatch_cmds_tools import (  # noqa: F401 - moved, kept importable here
     _cmd_release_freeze,
     _cmd_release_diff,
     _cmd_analytics,
+    _cmd_batches,
     _cmd_suggest,
     _cmd_compare,
     _cmd_draft,
@@ -170,12 +130,6 @@ def _cmd_validate(cfg: ProjectConfig, body: dict, report: Reporter | None, *, ca
     detail = body.get("detail")
     if detail is None:
         detail = "full"
-    findings_limit = body.get("findings_limit")
-    if findings_limit is not None:
-        try:
-            findings_limit = int(findings_limit)
-        except (TypeError, ValueError):
-            findings_limit = None
     diff_scope = _path_list(body.get("diff_scope")) or None
     if _truthy(body.get("changed_only")) or body.get("since") not in (None, ""):
         try:
@@ -210,7 +164,7 @@ def _cmd_validate(cfg: ProjectConfig, body: dict, report: Reporter | None, *, ca
         diff_scope=diff_scope,
         unused=bool(body.get("unused")),
         detail=str(detail),
-        findings_limit=findings_limit,
+        findings_limit=body.get("findings_limit"),
     )
     return op_validate(cfg, req, catalog=catalog if catalog is not None else _op_catalog.get()).to_dict()
 
@@ -308,7 +262,26 @@ def _cmd_estimate_cost(cfg: ProjectConfig, body: dict, report: Reporter | None) 
         batch_size=_int_or(body, "batch_size", cfg.translate_batch_size or 10) or 10,
         collection=body.get("collection") or None,
         purpose=str(body.get("purpose") or "translate"),
+        preview=str(body.get("preview") or "").strip() or None,
     )).to_dict()
+
+
+def _cmd_preview(cfg: ProjectConfig, body: dict, report: Reporter | None) -> dict:
+    from .preview import op_preview
+    from .types import PreviewRequest, request_from_mapping
+
+    namespace, namespaces = _ns_pair(body)
+    return op_preview(cfg, request_from_mapping(
+        PreviewRequest, body, namespace=namespace, namespaces=namespaces,
+        batch_size=_int_or(body, "batch_size", cfg.translate_batch_size or 10) or 10,
+    )).to_dict()
+
+
+def _cmd_undo(cfg: ProjectConfig, body: dict, report: Reporter | None) -> dict:
+    from .types import UndoRequest, request_from_mapping
+    from .undo import op_undo
+
+    return op_undo(cfg, request_from_mapping(UndoRequest, body)).to_dict()
 
 
 def _cmd_improve(cfg: ProjectConfig, body: dict, report: Reporter | None) -> dict:
@@ -448,7 +421,7 @@ def _cmd_explain_scan(cfg: ProjectConfig, body: dict, report: Reporter | None) -
 def _first_locale(cfg: ProjectConfig, loc, locs) -> str:
     """``locale``, else the first of ``locales``, else the first active target."""
     if not loc and locs:
-        loc = locs[0] if isinstance(locs, list) else str(locs).split(",")[0]
+        loc = locs[0]
     return str(loc or (cfg.active_targets() or cfg.targets or [""])[0]).strip()
 
 
@@ -456,7 +429,7 @@ def _cmd_review_risk(cfg: ProjectConfig, body: dict, report: Reporter | None) ->
     from .review_risk import op_review_risk
 
     return op_review_risk(
-        cfg, locale=_first_locale(cfg, body.get("locale"), body.get("locales")), limit=int(body.get("limit") or 50), fmt="text",
+        cfg, locale=_first_locale(cfg, body.get("locale"), body.get("locales")), limit=_int_or(body, "limit", 50) or 50, fmt="text",
     ).to_dict()
 
 
@@ -469,22 +442,15 @@ def _cmd_glossary_learn(cfg: ProjectConfig, body: dict, report: Reporter | None)
     ).to_dict()
 
 
-def _csv_list(value) -> list[str] | None:
-    """A body field given as "a,b" or ["a", "b"]; None when empty."""
-    if isinstance(value, str):
-        return [x.strip() for x in value.split(",") if x.strip()] or None
-    return list(value) if value else None
-
-
 def _cmd_normalize(cfg: ProjectConfig, body: dict, report: Reporter | None) -> dict:
     from .normalize_existing import op_normalize
 
     namespace, namespaces = _ns_pair(body)
     # Writes only with an explicit write=true; the default is a report.
     return op_normalize(
-        cfg, locales=_csv_list(body.get("locales")),
+        cfg, locales=body.get("locales") or None,
         namespaces=namespaces or ([namespace] if namespace else None),
-        write=body.get("write") is True, steps=_csv_list(body.get("steps")),
+        write=body.get("write") is True, steps=body.get("steps") or None,
     ).to_dict()
 
 
@@ -493,20 +459,19 @@ def _cmd_report(cfg: ProjectConfig, body: dict, report: Reporter | None) -> dict
 
     # The web never writes a server-side file: the page shows or downloads data.text.
     return op_report(
-        cfg, fmt=str(body.get("format") or "md"), locales=_csv_list(body.get("locales")),
-        review_limit=int(body.get("review_limit") or 5),
+        cfg, fmt=str(body.get("format") or "md"), locales=body.get("locales") or None,
+        review_limit=_int_or(body, "review_limit", 5) or 5,
     ).to_dict()
 
 
 def _cmd_cycle(cfg: ProjectConfig, body: dict, report: Reporter | None) -> dict:
     from .cycle import op_cycle
 
-    locales = _csv_list(body.get("locales"))
     # Never follow from HTTP: following blocks the request for up to an hour.
     return op_cycle(
-        cfg, locales=locales or None,
+        cfg, locales=body.get("locales") or None,
         translate=body.get("translate") is True, repair=body.get("repair") is True,
-        review_limit=int(body.get("review_limit") or 15), follow=False,
+        review_limit=_int_or(body, "review_limit", 15) or 15, follow=False,
     ).to_dict()
 
 
@@ -528,21 +493,12 @@ def _cmd_capture_screens(cfg: ProjectConfig, body: dict, report: Reporter | None
     from .capture_screens import op_capture_screens
     from .types import CaptureScreensRequest
 
-    def items(name: str) -> list[str] | None:
-        raw = body.get(name)
-        if isinstance(raw, str):
-            raw = [p.strip() for p in raw.split(",") if p.strip()]
-        return [str(x) for x in raw] if raw else None
-
-    try:
-        k, quality, step = int(body.get("k") or 2), int(body.get("quality") or 0), int(body.get("step") or 0)
-    except (TypeError, ValueError):
-        k, quality, step = 2, 0, 0
     return op_capture_screens(cfg, CaptureScreensRequest(
         action=str(body.get("action") or "status"), mode=str(body.get("mode") or "all"),
-        pages=items("pages"), locales=items("locales"), keys=items("keys"), k=k, quality=quality,
+        pages=body.get("pages") or None, locales=body.get("locales") or None, keys=body.get("keys") or None,
+        k=_int_or(body, "k", 2) or 2, quality=_int_or(body, "quality", 0),
         serve=bool(body.get("serve")), wait=bool(body.get("wait")), dry_run=bool(body.get("dry_run")),
-        queue=bool(body.get("queue")), page=str(body.get("page") or ""), step=step,
+        queue=bool(body.get("queue")), page=str(body.get("page") or ""), step=_int_or(body, "step", 0),
         title=str(body.get("title") or ""), description=str(body.get("description") or ""),
         request=str(body.get("request") or ""), by=str(body.get("by") or "web"),
     )).to_dict()
@@ -557,14 +513,11 @@ def _cmd_reconcile(cfg: ProjectConfig, body: dict, report: Reporter | None) -> d
 
 def _cmd_agent_backlog(cfg: ProjectConfig, body: dict, report: Reporter | None) -> dict:
     namespace, namespaces = _ns_pair(body)
-    reasons = body.get("reasons")
-    if isinstance(reasons, str):
-        reasons = [r.strip() for r in reasons.split(",") if r.strip()]
     return op_agent_backlog(cfg, AgentBacklogRequest(
         locales=body.get("locales"),
         namespace=namespace,
         namespaces=namespaces,
-        reasons=reasons,
+        reasons=body.get("reasons"),
         limit=body.get("limit"),
         fmt=body.get("format", body.get("fmt", "prompt")),
         include_existing=bool(
@@ -581,14 +534,6 @@ def _cmd_agent_hardcoded(cfg: ProjectConfig, body: dict, report: Reporter | None
         gate = _spend_gate("agent-hardcoded --llm", body, queueable=False)
         if gate:
             return gate
-    limit = body.get("limit")
-    if limit in ("", None):
-        limit_n = None
-    else:
-        try:
-            limit_n = int(limit)
-        except (TypeError, ValueError):
-            limit_n = None
     if body.get("status"):
         from .agent_hardcoded import scan_cache_status
 
@@ -604,7 +549,7 @@ def _cmd_agent_hardcoded(cfg: ProjectConfig, body: dict, report: Reporter | None
         }
     return op_agent_hardcoded(cfg, AgentHardcodedRequest(
         adapter=body.get("adapter") or None,
-        limit=limit_n,
+        limit=body.get("limit"),
         fmt=body.get("format", body.get("fmt", "prompt")),
         llm=bool(body.get("llm")),
         dry_run=bool(body.get("dry_run")),
@@ -622,28 +567,18 @@ def _cmd_agent_hardcoded(cfg: ProjectConfig, body: dict, report: Reporter | None
 
 
 def _cmd_patch(cfg: ProjectConfig, body: dict, report: Reporter | None) -> dict:
-    limit = body.get("limit")
-    try:
-        limit_n = int(limit) if limit not in (None, "") else None
-    except (TypeError, ValueError):
-        limit_n = None
     return op_patch(cfg, PatchRequest(
         adapter=body.get("adapter") or None,
-        limit=limit_n,
+        limit=body.get("limit"),
         out_dir=body.get("out_dir") or body.get("outDir") or None,
         fmt=body.get("format", body.get("fmt", "json")),
     )).to_dict()
 
 
 def _cmd_apply(cfg: ProjectConfig, body: dict, report: Reporter | None) -> dict:
-    limit = body.get("limit")
-    try:
-        limit_n = int(limit) if limit not in (None, "") else None
-    except (TypeError, ValueError):
-        limit_n = None
     return op_apply(cfg, ApplyRequest(
         adapter=body.get("adapter") or None,
-        limit=limit_n,
+        limit=body.get("limit"),
         dry_run=bool(body.get("dry_run")),
         confirm=bool(body.get("confirm")),
         enqueue_translate=body.get("enqueue_translate", True) is not False,
@@ -657,14 +592,15 @@ def _cmd_discover(cfg: ProjectConfig, body: dict, report: Reporter | None) -> di
 def _cmd_verify(cfg: ProjectConfig, body: dict, report: Reporter | None) -> dict:
     path = str(body.get("path") or "").strip()
     if not path:
-        return OpResult(
-            ok=False, exit_code=64, command="verify",
-            summary="path is required", lines=["verify needs an explicit project path"],
+        return OpResult.fail(
+            "verify", "path is required",
+            exit_code=64, lines=["verify needs an explicit project path"],
         ).to_dict()
     return op_verify_run(VerifyRequest(
         path=path,
         profile=body.get("profile") or "quick",
-        locales=body.get("locales") or None,
+        # One named set of languages ("plurals,de"), not a list.
+        locales=",".join(body.get("locales") or []) or None,
         out=body.get("out") or None,
         resume=body.get("resume") or None,
         only=body.get("only"),
@@ -695,7 +631,7 @@ def _cmd_projects(cfg: ProjectConfig, body: dict, report: Reporter | None) -> di
         else:
             raise ConfigError("usage: projects list | remove NAME | rename OLD NEW | prune")
     except ConfigError as exc:
-        return OpResult(ok=False, exit_code=1, command="projects", summary=str(exc)).to_dict()
+        return OpResult.fail("projects", str(exc)).to_dict()
     return OpResult(ok=True, exit_code=0, command="projects", summary=summary).to_dict()
 
 
@@ -720,7 +656,7 @@ def _cmd_export(cfg: ProjectConfig, body: dict, report: Reporter | None) -> dict
         only=body.get("only") or "all",
         layout=body.get("layout") or "single",
         screenshots=bool(body.get("screenshots")),
-        file_count=1 if body.get("file_count") is None else body.get("file_count"),
+        file_count=1 if body.get("file_count") is None else body["file_count"],  # checked by the export itself
         approved_only=bool(body.get("approved_only")),
         xliff_version=str(body.get("xliff_version") or "1.2"),
         bom=bool(body.get("bom")),
@@ -826,9 +762,9 @@ def _cmd_explain_skip(cfg: ProjectConfig, body: dict, report: Reporter | None) -
     from .explain_skip import ExplainSkipRequest, op_explain_skip
 
     return op_explain_skip(cfg, ExplainSkipRequest(
-        namespace=body.get("namespace") or None,
+        namespace=body.get("namespace") if body.get("key") else body.get("namespace") or None,
         key=body.get("key") or None,
-        locale=body.get("locale") or None,
+        locales=body.get("locales") or ([body["locale"]] if body.get("locale") else None),
         limit=_int_or(body, "limit", 50) or 50,
     )).to_dict()
 
@@ -836,12 +772,9 @@ def _cmd_explain_skip(cfg: ProjectConfig, body: dict, report: Reporter | None) -
 def _cmd_compile(cfg: ProjectConfig, body: dict, report: Reporter | None) -> dict:
     from .compile import CompileRequest, op_compile
 
-    locales = body.get("locales")
-    if isinstance(locales, str):
-        locales = [p.strip() for p in locales.split(",") if p.strip()]
     wordpress = str(body.get("wordpress") or "auto")
     return op_compile(cfg, CompileRequest(
-        locales=[str(x) for x in locales] if locales else None,
+        locales=body.get("locales") or None,
         wordpress=wordpress if wordpress in ("auto", "yes", "no") else "auto",
         include_source=bool(body.get("include_source")),
     )).to_dict()
@@ -896,6 +829,7 @@ _REGISTRY: dict[str, Callable[[ProjectConfig, dict, Reporter | None], dict]] = {
     "release_freeze": _cmd_release_freeze,
     "release_diff": _cmd_release_diff,
     "analytics": _cmd_analytics,
+    "batches": _cmd_batches,
     "metrics": _cmd_metrics,
     "org": _cmd_org,
     "suggest": _cmd_suggest,
@@ -916,6 +850,8 @@ _REGISTRY: dict[str, Callable[[ProjectConfig, dict, Reporter | None], dict]] = {
     "sync": _cmd_sync,
     "translate": _cmd_translate,
     "estimate_cost": _cmd_estimate_cost,
+    "preview": _cmd_preview,
+    "undo": _cmd_undo,
     "improve": _cmd_improve,
     "review": _cmd_review,
     "hard_keys": _cmd_hard_keys,

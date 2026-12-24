@@ -15,7 +15,7 @@ __all__ = ["ExplainSkipRequest", "op_explain_skip", "explain_key"]
 class ExplainSkipRequest:
     namespace: str | None = None
     key: str | None = None
-    locale: str | None = None
+    locales: list[str] | None = None
     limit: int = 50
 
 
@@ -58,27 +58,26 @@ def explain_key(cfg: ProjectConfig, namespace: str, key: str, source: str | None
 
 
 def op_explain_skip(cfg: ProjectConfig, req: ExplainSkipRequest) -> OpResult:
+    if req.namespace is not None and req.key:
+        from .why import why_text
+
+        return why_text(cfg, req.namespace, req.key, req.locales)
     catalog = catalog_for(cfg)
     rows: list[dict] = []
-    if req.namespace and req.key:
-        source = catalog.load(cfg.source_locale, req.namespace).get(req.key)
-        src = source if isinstance(source, str) else None
-        rows.append(explain_key(cfg, req.namespace, req.key, src))
-    else:
-        ns_list = [req.namespace] if req.namespace else cfg.namespaces_for(catalog)
-        limit = max(1, min(int(req.limit or 50), 500))
-        for ns in ns_list:
-            source_map = catalog.load(cfg.source_locale, ns)
-            for key, src in source_map.items():
-                text = src if isinstance(src, str) else None
-                if not cfg.is_skipped(ns, key, text) and not cfg.is_request_only(ns, key):
-                    if not (cfg.places and cfg.place_policy(ns, key) == "review"):
-                        continue
-                rows.append(explain_key(cfg, ns, key, text))
-                if len(rows) >= limit:
-                    break
+    ns_list = [req.namespace] if req.namespace else cfg.namespaces_for(catalog)
+    limit = max(1, min(int(req.limit or 50), 500))
+    for ns in ns_list:
+        source_map = catalog.load(cfg.source_locale, ns)
+        for key, src in source_map.items():
+            text = src if isinstance(src, str) else None
+            if not cfg.is_skipped(ns, key, text) and not cfg.is_request_only(ns, key):
+                if not (cfg.places and cfg.place_policy(ns, key) == "review"):
+                    continue
+            rows.append(explain_key(cfg, ns, key, text))
             if len(rows) >= limit:
                 break
+        if len(rows) >= limit:
+            break
     summary = f"{len(rows)} key(s) with skip/place reasons"
     return OpResult(
         ok=True,

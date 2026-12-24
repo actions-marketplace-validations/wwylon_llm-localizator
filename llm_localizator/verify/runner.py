@@ -245,7 +245,7 @@ def run_verify(
             else:
                 try:
                     res = fn(ctx)
-                except Exception as exc:  # a crash is a FAIL, never an abort of the run
+                except Exception as exc:  # a crash is a FAIL, never an abort of the run  # noqa: BLE001
                     res = StageResult(sid, title, FAIL, [
                         f"crashed: {type(exc).__name__}: {exc}",
                         traceback.format_exc(limit=6),

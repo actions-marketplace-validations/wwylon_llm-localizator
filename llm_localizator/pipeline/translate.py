@@ -7,66 +7,38 @@ scores quality, appends history, and **checkpoints after every batch**.
 
 from __future__ import annotations
 
-import re
 import time
 from collections import defaultdict
 from collections.abc import Callable
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from typing import Any
 
-from ..catalog import Catalog, FlagStore, StateStore, needs_translation
-from ..catalog.history import HistoryEvent, HistoryStore
+from ..core.provider_kinds import CLOUD_SCORER_KINDS
+from ..catalog import Catalog, FlagStore
 from ..catalog.mutation_lock import project_mutation_lock
-from ..catalog.scores import ScoreStore
-from ..catalog.state import is_locked, state_key, is_verified, translation_status
-from .checkpoint import accept_allowed, drop_refused
-from ..catalog.tm import TranslationMemory
-from ..catalog.review_queue import STATUS_BLOCKED, open_review_queue
+from .run_outcome import finish_record
+from .undo_log import UndoLog
+from .checkpoint import drop_refused
 from ..catalog.flush_journal import FlushJournal
-from ..catalog.pricing import estimate_tokens
 from ..core.cldr import language_name
-from ..core.hyphens import apply_soft_hyphens
-from ..core.icu import is_bare_placeholder_span, needs_icu_decomposition, split_top_level_segments
-from ..core.quality import DEFAULT_SCORE_THRESHOLD, sample_consistency, with_consistency
-from ..core.standards import get_standard, uses_icu
-from ..core.validate import check_translation_length
+from ..core.quality import DEFAULT_SCORE_THRESHOLD
 from ..projects import (
     ContextNotes,
     ProjectConfig,
-    effective_glossary_for,
     glossary_prompt_block,
     load_examples,
     load_glossary,
 )
-from ..providers import CompletionRequest, Provider, ProviderError, provider_for_locale, record_provider_spend
+from ..providers import Provider, provider_for_locale
 from ..reporting import log_heartbeat, report as queue_report
-from ..reporting import report_metric, report_progress, report_run_summary
-from .prompts import (
-    BATCH_SCHEMA,
-    build_batch_prompt,
-    build_fragment_prompt,
-    build_icu_span_prompt,
-    build_refine_prompt,
-    build_shorten_prompt,
-    build_single_prompt,
-)
-from .candidates import soft_issues as _soft_issues
-from .candidates import validate_candidate as _validate_candidate
-from .write_policy import hold_as_draft, hold_reason
-from ._shared import WorkItem, _item_context, _item_glossary, _payload
-from .ensemble import CandidateRecord, needs_secondary_pass, pick_better
-from .translate_icu import _bill_cloud  # noqa: F401 (re-exported for tests)
-from .translate_icu import _translate_icu_whole
-from .frame_samples import has_icu_choice
+from ..reporting import report_progress, report_run_summary
+from ._shared import WorkItem, _payload, glossary_lookup
 from .translate_items import (
-    _candidate,
     _flush,
     _resolve_flushed_flags,
-    _retry_rejected,
-    _shorten,
-    _soft_retry,
+    _shorten as _shorten,
     _translate_batch,
-    _translate_payload,
+    _translate_payload as _translate_payload,
     _translate_singles,
     cloud_async_batch_enabled,
     reject_duplicate_batch_outputs,
@@ -74,16 +46,13 @@ from .translate_items import (
 )
 
 
-from .placeholder_mask import mask_bare_placeholders, restore_placeholders
-from .recording import provenance_stores, record_candidate
-from .planning import dry_run_messages, pin_run_model, plan_batches
-from .run_manifest import RunManifest, config_fingerprint
+from .recording import provenance_stores
+from .planning import pin_run_model, plan_batches
 from .scoring import (
     PendingScoreItem,
     collect_pending_llm_scores,
     improve_score_cut,
     run_deferred_scoring_phase,
-    score_candidate,
     score_model_for,
     should_defer_scoring_for_translate,
 )
@@ -181,11 +150,13 @@ def run_translation(
     icu_only: bool = False,
     plain_only: bool = False,
     only_missing: bool = False,
+    chosen: bool = False,
     report: Reporter = queue_report,
 ) -> TranslationResult:
     """Translate everything that needs it. Returns a summary.
 
     ``only_missing`` limits the run to keys whose target value is absent or empty.
+    ``chosen`` says a person saw and picked the texts of ``only_keys`` (a preview), as with ``named_keys``.
     """
     from ..catalog.flush_journal import flush_block_message
     from ..projects.context import require_context_json
@@ -252,7 +223,8 @@ def run_translation(
         )
     from ..catalog.budget import BudgetStore, active_hold
 
-    decision = _cloud_gate(cfg, targets, work, named_keys, batch_size, dry_run)
+    decision = _cloud_gate(
+        cfg, targets, work, named_keys or (["preview"] if chosen and only_keys else None), batch_size, dry_run)
     if decision.message:
         report(decision.message)
     if decision.refuse:
@@ -375,6 +347,7 @@ class _Run:
     work: Any
     pending: Any
     pending_history: Any
+    undo: Any
     baselines: Any
     target_cache: Any
     pivot_cache: Any
@@ -396,6 +369,8 @@ class _Run:
     hold_id: str | None = None  # this run's budget reservation (per-batch checks exclude it)
     llm_score: bool = True
     provider_for: Any = None
+    #: ``((locale, ns, key), record)``: memory writes held until the flush says the key was written.
+    pending_tm: list = field(default_factory=list)
 
     def queue_write(self, item, text: str) -> None:
         """Stage a catalogue write and remember the pick-time baseline for flush."""
@@ -431,9 +406,15 @@ def _flush_step(st: _Run) -> None:
     """Write staged keys, note out-of-band skips, resolve the flags of what was written (M3: repeated 4 times)."""
     flushed = _flush(
         st.cfg, st.catalog, st.state, st.scores, st.pending, st.history, st.pending_history,
-        baselines=st.baselines,
+        baselines=st.baselines, undo=st.undo,
     )
     _note_flush_skips(st, flushed)
+    # The memory keeps only what reached the file (code health C14).
+    lost = {*flushed.skipped_external, *flushed.refused_keys}
+    for slot, record in st.pending_tm:
+        if slot not in lost:
+            record()
+    st.pending_tm.clear()
     _resolve_flushed_flags(st.flag_store, st.only_keys, flushed.flushed, skip=st.flags_opened)
 
 
@@ -491,7 +472,7 @@ def _note_flush_skips(st: _Run, flushed) -> None:
 
 
 def _finish_run(
-    *, cfg, catalog, notes, state, st, result, work, scores, glossary, manifest, run_started, pin_model,
+    *, cfg, catalog, notes, state, st, result, work, scores, manifest, run_started, pin_model,
     pending_bt_resume, phase_a_written, flag_store, defer_scoring, batch_size, trigger, report, provider_for,
     prefetcher=None,
 ) -> None:
@@ -523,7 +504,7 @@ def _finish_run(
                 reporter=report,
             ):
                 phase_b_scored = run_deferred_scoring_phase(
-                    cfg, bt_provider, scores, glossary, phase_b_items,
+                    cfg, bt_provider, scores, glossary_lookup(cfg, notes), phase_b_items,
                     pin_model=pin_model, report=report, flag_store=flag_store, prefetcher=prefetcher,
                 )
             phase_b_s = round(time.perf_counter() - phase_b_start, 3)
@@ -563,7 +544,7 @@ def _finish_run(
             phase_b_scored=phase_b_scored,
             trigger=trigger,
         )
-        manifest.write(cfg.state_root())
+        finish_record(cfg, manifest)
         report_run_summary(manifest)
     except OSError:
         pass
@@ -663,7 +644,7 @@ def _run_translation_locked(
         cfg=cfg, catalog=catalog, state=state, history=history, scores=scores, tm=tm,
         notes=notes, result=result, report=report, force=force, only_keys=only_keys,
         trigger=trigger, pre_translate=pre_translate, defer_scoring=defer_scoring,
-        n_samples=n_samples, work=work,
+        n_samples=n_samples, work=work, undo=UndoLog(cfg, manifest.run_id, "translate", pin_model),
         pending={}, pending_history=[], baselines={},
         target_cache={}, pivot_cache={}, ns_snapshots={},
         native_notes=native_notes,
@@ -691,7 +672,7 @@ def _run_translation_locked(
 
         _finish_run(
             cfg=cfg, catalog=catalog, notes=notes, state=state, st=st, result=result, work=work,
-            scores=scores, glossary=glossary, manifest=manifest, run_started=run_started,
+            scores=scores, manifest=manifest, run_started=run_started,
             pin_model=pin_model, pending_bt_resume=pending_bt_resume,
             phase_a_written=phase_a_written, flag_store=st.flag_store,
             defer_scoring=defer_scoring, batch_size=batch_size, trigger=trigger, report=report,
@@ -730,6 +711,13 @@ def _translate_locale_group(st: _Run, locale: str, model: str, items: list[WorkI
         coherence_index=_coherence_for_locale(st, st.ns_list, locale),
         use_cloud_async=bool(cloud_kind) and cloud_async_batch_enabled(cfg, loc_provider),
     )
+
+    if cloud_kind and not ctx.use_cloud_async:
+        from ..providers import settle_waiting_batches
+
+        if waiting := settle_waiting_batches(cfg, loc_provider):
+            report(f"    note: {len(waiting)} batch(es) of an earlier run are still running ({', '.join(waiting)}); "
+                   "a run without --sync fetches their answers instead of paying again")
 
     # Longer strings first so short labels can use them as siblings later.
     items = sorted(items, key=lambda it: (-len(it.source), it.namespace, it.key))
@@ -827,10 +815,10 @@ def _process_batch(st: _Run, lc: _Loc, ctx: _GroupCtx, batch: list[WorkItem]) ->
 
         switch(lc.loc_provider, to=model, tracker=ResidencyTracker(lc.warm), report=report)
         lc.warm = None
-    if ctx.use_cloud_async and len(llm_items) > 1 and not has_images:
+    if ctx.use_cloud_async and not has_images:
         # Cloud async Batch: collect multi-key LLM jobs, submit once via
         # Anthropic Message Batches / OpenAI Batch (~50% off, ADR cloud cost).
-        ctx.pending_cloud_jobs.append({
+        job = {
             "llm_items": llm_items,
             "payloads": payloads,
             "glossary_block": glossary_block,
@@ -838,7 +826,12 @@ def _process_batch(st: _Run, lc: _Loc, ctx: _GroupCtx, batch: list[WorkItem]) ->
             "n_samples": st.n_samples,
             "threshold": ctx.threshold,
             "llm_score": lc.score_llm,
-        })
+            "single": len(llm_items) == 1,
+        }
+        if job["single"]:
+            _run_cloud_jobs(st, lc, [job])  # sent on its own now, unless a waiting batch has its answer
+        else:
+            ctx.pending_cloud_jobs.append(job)
         return
     translate_fn = _translate_singles if (len(llm_items) == 1 or has_images) else _translate_batch
     results = translate_fn(
@@ -868,13 +861,28 @@ def _drain_cloud_async(st: _Run, lc: _Loc, ctx: _GroupCtx) -> None:
         # ceiling. Keys stay pending for the next run.
         st.report(f"skipped {len(jobs)} queued cloud batch job(s): run aborted")
         return
-    result_lists = translate_cloud_async_batches(
-        lc.loc_provider, jobs, lc.language, lc.locale, lc.model, st.cfg, lc.register, st.report,
-    )
+    _run_cloud_jobs(st, lc, jobs)
+
+
+def _run_cloud_jobs(st: _Run, lc: _Loc, jobs: list[dict]) -> None:
+    from ..providers import finish_batches
+    from ..providers.batch import BatchPendingError
+
+    try:
+        result_lists = translate_cloud_async_batches(
+            lc.loc_provider, jobs, lc.language, lc.locale, lc.model, st.cfg, lc.register, st.report,
+        )
+    except BatchPendingError as exc:
+        # Paid for and still running: asking for the same texts one by one would pay twice (code health B8).
+        st.report(f"    WAITING: {exc}")
+        st.result.skipped.extend(
+            f"{lc.locale}/{item.namespace}.{item.key}" for job in jobs for item in job["llm_items"])
+        return
     for job, results in zip(jobs, result_lists):
         if st.abort_run:
             break
         _apply_results(st, lc, job["llm_items"], job["payloads"], results)
+    finish_batches(lc.loc_provider, aborted=st.abort_run)
 
 
 class _BtOverlap:
@@ -897,10 +905,10 @@ class _BtOverlap:
         if not fresh or self.off:
             return
         if self.prefetcher is None:
-            from .scoring import BtPrefetcher, _CLOUD_SCORER_KINDS
+            from .scoring import BtPrefetcher
 
             bt_provider = _bt_provider(st.cfg, fresh[0].locale, st.provider_for, st.report)
-            if (getattr(bt_provider, "kind", "") in _CLOUD_SCORER_KINDS
+            if (getattr(bt_provider, "kind", "") in CLOUD_SCORER_KINDS
                     and int(getattr(st.cfg, "bt_workers", 4) or 1) > 1):
                 self.prefetcher = BtPrefetcher(st.cfg, bt_provider, score_model_for(st.cfg), st.report)
             else:

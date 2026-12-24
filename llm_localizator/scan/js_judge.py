@@ -371,12 +371,16 @@ def _line_index(seen: set) -> dict[int, list[str]]:
     return out
 
 
-def _add(result: ScanResult, seen: set,t: str, rel: str, line: int, conf: str, reason: str) -> None:
+def _add(
+    result: ScanResult, seen: set, t: str, rel: str, line: int, conf: str, reason: str, *, whole: bool = False,
+) -> None:
+    """Report *t* unless this line already has it. *whole*: *t* is a complete string of the source, so another text of
+    the line that contains it is another label (``"Name"`` next to ``"Display Name"``), not the same one."""
     key = (line, t)
     if key in seen:
         return
     by_line = _line_index(seen)
-    if any(t in txt or txt in t for txt in by_line.get(line, ())):
+    if not whole and any(t in txt or txt in t for txt in by_line.get(line, ())):
         return  # a sink rule already reported this text on this line
     seen.add(key)
     by_line.setdefault(line, []).append(t)

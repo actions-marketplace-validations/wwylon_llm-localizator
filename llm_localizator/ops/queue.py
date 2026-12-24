@@ -200,17 +200,17 @@ def op_queue_engine(cfg: ProjectConfig, engine_id: str, *, dry_run: bool = False
     from ..projects.taskqueue import generate_blueprint
 
     if not engine_id:
-        return OpResult(ok=False, exit_code=2, command="queue-engine", summary="queue-engine needs an engine id")
+        return OpResult.fail("queue-engine", "queue-engine needs an engine id", exit_code=2)
     try:
         get_engine(engine_id)
     except EngineError as exc:
-        return OpResult(ok=False, exit_code=2, command="queue-engine", summary=str(exc))
+        return OpResult.fail("queue-engine", str(exc), exit_code=2)
     if not getattr(cfg, "config_path", None):
-        return OpResult(ok=False, exit_code=2, command="queue-engine", summary="this project has no config file")
+        return OpResult.fail("queue-engine", "this project has no config file", exit_code=2)
     try:
         after_cfg = load_config(cfg.config_path, engine_override=engine_id)
     except ConfigError as exc:
-        return OpResult(ok=False, exit_code=2, command="queue-engine", summary=str(exc))
+        return OpResult.fail("queue-engine", str(exc), exit_code=2)
 
     jobs = blueprint_jobs(cfg)
     if not jobs:

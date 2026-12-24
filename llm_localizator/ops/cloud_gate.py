@@ -135,10 +135,7 @@ def cloud_gate(
         return None, None
 
     def refuse(summary: str, data: dict | None = None) -> tuple[OpResult, None]:
-        return OpResult(
-            ok=False, exit_code=1, command=command,
-            summary=summary, lines=[summary], data=data or {},
-        ), None
+        return OpResult.fail(command, summary, lines=[summary], data=data or {}), None
 
     mode = getattr(cfg, "budget_mode", "on_request") or "on_request"
     if mode == "on_request" and not keys and texts_by_locale is None:

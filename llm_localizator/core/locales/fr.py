@@ -13,7 +13,7 @@ PROFILE = LocaleProfile(
     stopwords=frozenset("le la les des une et est pour avec pas sur dans vous ne que qui ou ce sont il non de en du au à on a sud".split()),
     letters="àâæçéèêëîïôœùûüÿ",
     gettext_plural_forms="nplurals=2; plural=(n > 1);",
-    gettext_three_slots=("one", "many", "other"),  # "many": 1 000 000
+    gettext_file_slots=("one", "many", "other"),  # "many": 1 000 000
     expansion_band=(1.1, 1.4),
     decimal_mark=",",
     english_word_collisions=frozenset({"a", "an"}),

@@ -9,6 +9,7 @@ PROFILE = LocaleProfile(
     name="Finnish",
     stopwords=frozenset("ja ei on että tai ovat tämä kun jos myös vain sekä voit".split()),
     letters="äöå",
+    name_ending=5,
     expansion_band=(1.2, 1.7),
     hyphenate=True,
     decimal_mark=",",

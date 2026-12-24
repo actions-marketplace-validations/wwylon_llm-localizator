@@ -1,8 +1,8 @@
 """Cloud spend is recorded for a call that already happened."""
 
 from llm_localizator.catalog.budget import BudgetStore
-from llm_localizator.pipeline.translate import _bill_cloud
 from llm_localizator.projects.config import ProviderConfig
+from llm_localizator.providers import record_provider_spend
 
 
 class _Cloud:
@@ -26,7 +26,7 @@ def test_bill_cloud_records_when_budget_already_exhausted(tmp_path, make_config)
     store.record(1.0, locale="pl", model="claude-haiku-4-5")
     assert store.remaining(1.0) == 0.0
     before = store.month_total()
-    _bill_cloud(cfg, _Cloud("anthropic"), "pl", "claude-haiku-4-5")
+    record_provider_spend(cfg, _Cloud("anthropic"), "pl", model="claude-haiku-4-5")
     assert store.month_total() > before
 
 
@@ -38,8 +38,8 @@ def test_bill_cloud_skips_local_and_disallowed(tmp_path, make_config) -> None:
         provider=ProviderConfig(kind="null"),
     )
     store = BudgetStore(cfg.budget_root())
-    _bill_cloud(cfg, _Cloud("anthropic"), "pl", "claude-haiku-4-5")
-    _bill_cloud(cfg, _Cloud("ollama"), "pl", "qwen")
+    record_provider_spend(cfg, _Cloud("anthropic"), "pl", model="claude-haiku-4-5")
+    record_provider_spend(cfg, _Cloud("ollama"), "pl", model="qwen")
     assert store.month_total() == 0.0
 
 
@@ -52,7 +52,7 @@ def test_unpriced_model_counts_at_fallback_rate_not_zero(tmp_path, make_config, 
     )
     store = BudgetStore(cfg.budget_root())
     with caplog.at_level("WARNING"):
-        _bill_cloud(cfg, _Cloud("anthropic"), "pl", "claude-unlisted-9")
+        record_provider_spend(cfg, _Cloud("anthropic"), "pl", model="claude-unlisted-9")
     assert store.month_total() > 0.0
     assert "no price" in caplog.text
 

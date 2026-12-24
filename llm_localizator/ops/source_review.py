@@ -18,13 +18,14 @@ SOURCE_REVIEW_REASON = "source-review"
 
 def op_flag_source(cfg: ProjectConfig, req: FlagSourceRequest) -> OpResult:
     if not (req.namespace and req.key):
-        return OpResult(ok=False, exit_code=64, command="flag-source",
-                        summary="flag-source needs namespace and key")
+        return OpResult.fail("flag-source", "flag-source needs namespace and key", exit_code=64)
     catalog = catalog_for(cfg)
     source = catalog.load(cfg.source_locale, req.namespace).get(req.key)
     if not isinstance(source, str):
-        return OpResult(ok=False, exit_code=64, command="flag-source",
-                        summary=f"{req.namespace}.{req.key} not found in the source catalogue")
+        return OpResult.fail(
+            "flag-source", f"{req.namespace}.{req.key} not found in the source catalogue",
+            exit_code=64,
+        )
     note = (req.note or "").strip()
     reason = f"{SOURCE_REVIEW_REASON}: {note}" if note else SOURCE_REVIEW_REASON
     ticket = open_review_queue(cfg).enqueue(

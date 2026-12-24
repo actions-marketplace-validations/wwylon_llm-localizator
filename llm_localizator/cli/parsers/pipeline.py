@@ -62,6 +62,8 @@ def _add_translate_run_translate(sub: argparse._SubParsersAction) -> None:
                        help="Only keys flagged through the dev overlay")
         t.add_argument("--manifest", default=None, metavar="PATH",
                        help="Only the keys listed in a work manifest (from `sync --diff`)")
+        t.add_argument("--preview", default=None, metavar="ID",
+                       help="Exactly the texts of an earlier `preview`; changed ones are left out and named")
         t.add_argument("--dry-run", action="store_true",
                        help="Report the work list without calling the model or writing")
         t.add_argument("--pre-translate", action="store_true",
@@ -290,6 +292,34 @@ def _add_export_import(sub: argparse._SubParsersAction) -> None:
                     help="Write the JSON import report to this path")
     im.add_argument("--dry-run", action="store_true")
 
+    preview = sub.add_parser(
+        "preview",
+        help="What a translate run would do and cost at most: texts per language and why (no LLM)",
+        description="Counts every text per language and reason, prices the ones to translate, and saves the list. "
+                    "`translate --preview ID` then translates exactly these.",
+    )
+    add_project_args(preview)
+    preview.add_argument("--locales", type=_csv, default=None, metavar="LIST")
+    preview.add_argument("--namespace", default=None)
+    preview.add_argument("--force", action="store_true", help="As `translate --force`: up-to-date texts too")
+    preview.add_argument("--batch-size", type=_positive_int, default=None,
+                         help="Keys per request (default: [translate] batch_size, else 10)")
+    preview.add_argument("--limit", type=int, default=5, help="Example texts per language (default 5)")
+    preview.add_argument("--format", dest="fmt", choices=["text", "json"], default="text")
+
+    undo = sub.add_parser(
+        "undo",
+        help="Bring back the texts from before one run (lists the runs; preview unless --confirm)",
+        description="Without --run it lists the translate, improve and review runs that can be undone. A text that was "
+                    "changed, approved or locked after the run stays as it is.",
+    )
+    add_project_args(undo)
+    undo.add_argument("--run", default=None, metavar="ID", help="The run, or `last`")
+    undo.add_argument("--locales", type=_csv, default=None, metavar="LIST", help="Only these languages")
+    undo.add_argument("--keys", type=_csv, default=None, help="Only these texts (namespace.key, comma-separated)")
+    undo.add_argument("--confirm", action="store_true", help="Do it (default only shows what would change)")
+    undo.add_argument("--format", dest="fmt", choices=["text", "json"], default="text")
+
     cost = sub.add_parser(
         "estimate-cost",
         help="Maximum USD to localize due strings with a cloud provider (no API call)",
@@ -306,6 +336,7 @@ def _add_export_import(sub: argparse._SubParsersAction) -> None:
                       help="Keys per request (default: [translate] batch_size, else 10)")
     cost.add_argument("--purpose", choices=["translate", "review", "rescore"], default="translate",
                       help="translate prices due strings; review/rescore price judging every translated string")
+    cost.add_argument("--preview", default=None, metavar="ID", help="Price the texts of an earlier `preview`")
     cost.add_argument("--format", dest="fmt", choices=["text", "json"], default="text")
 
     report = sub.add_parser(
@@ -350,6 +381,16 @@ def _add_export_import(sub: argparse._SubParsersAction) -> None:
     )
     add_project_args(trip)
     trip.add_argument("--json", action="store_true", help="Print the result as JSON")
+
+    schema = sub.add_parser(
+        "settings-schema",
+        help="Help for .llm-localize.toml in your editor: setting names, choices, wrong types (no LLM)",
+        description="--write puts .llm-localize.schema.json next to the settings file and names it in the first line "
+                    "(#:schema). Works in editors that use Taplo, such as VS Code with Even Better TOML.",
+    )
+    add_project_args(schema)
+    schema.add_argument("--write", action="store_true", help="Write the file and the line (default: say what would be done)")
+    schema.add_argument("--json", action="store_true", help="Print the schema itself")
 
     freeze = sub.add_parser(
         "release-freeze",

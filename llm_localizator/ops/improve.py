@@ -82,7 +82,7 @@ def _op_improve_body(
                 data={"submitted": any_ok, "taskIds": task_ids},
             )
         except TaskqueueNotFound as exc:
-            return OpResult(ok=False, exit_code=1, command="improve", summary=str(exc))
+            return OpResult.fail("improve", str(exc))
 
     # Local run when not enqueued (tq missing or inline). Do not hard-fail on
     # submit-without-tq — should_enqueue already chose local (ADR-158 session).

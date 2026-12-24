@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import Counter
 
 from ..catalog import StateStore, catalog_for
-from ..catalog.mutation_lock import project_mutation_lock
+from ..catalog.mutation_lock import lock_when, project_mutation_lock
 from ..catalog.state import is_protected, now_iso
 from ..core.hash import src_hash
 from ..core.quality import score_translation
@@ -97,17 +97,22 @@ def op_adopt(cfg: ProjectConfig, req: AdoptRequest) -> OpResult:
     """Stamp non-empty catalogue keys that have no state entry.
 
     Does not rewrite catalogue files. Does not refresh stale keys (those stay
-    in the agent backlog for retranslation).
+    in the agent backlog for retranslation). A text equal to the source is not a translation: it is counted and left
+    for ``translate`` (or "keep as-is"). Frozen languages are touched only when they are named.
     """
+    with lock_when(cfg, not req.dry_run):
+        return _adopt(cfg, req)
+
+
+def _adopt(cfg: ProjectConfig, req: AdoptRequest) -> OpResult:
     catalog = catalog_for(cfg)
     namespaces = resolve_namespaces(req.namespace, req.namespaces)
     gaps = list(
         iter_catalogue_gaps(
             cfg,
-            locales=req.locales,
+            locales=req.locales if req.locales is not None else cfg.active_targets(),
             namespaces=namespaces,
             reasons=("no_state", "external_edit"),
-            limit=req.limit,
             catalog=catalog,
         )
     )
@@ -116,7 +121,10 @@ def op_adopt(cfg: ProjectConfig, req: AdoptRequest) -> OpResult:
     store = StateStore(cfg.state_dir) if cfg.state_dir else None
     held = [g for g in gaps if g.reason == "external_edit" and store
             and is_protected(store.entry(g.locale, g.namespace, g.key))]
-    gaps = [g for g in gaps if g not in held]
+    copies = [g for g in gaps if g not in held and (g.target or "").strip() == g.source.strip()]
+    gaps = [g for g in gaps if g not in held and g not in copies]
+    if req.limit is not None:  # counted after the skips, or a limited run could stop on the same skipped keys forever
+        gaps = gaps[:max(0, req.limit)]
     held_rows = [{"locale": g.locale, "namespace": g.namespace, "key": g.key} for g in held]
 
     by_locale: Counter[str] = Counter(g.locale for g in gaps)
@@ -124,6 +132,8 @@ def op_adopt(cfg: ProjectConfig, req: AdoptRequest) -> OpResult:
         f"{loc}: {n} key(s) to adopt"
         for loc, n in sorted(by_locale.items())
     ]
+    if copies:
+        lines.append(f"left {len(copies)} key(s) that still hold the source text: translate them, or keep them as-is")
     if req.dry_run:
         return OpResult(
             ok=True,
@@ -136,6 +146,7 @@ def op_adopt(cfg: ProjectConfig, req: AdoptRequest) -> OpResult:
                 "wouldAdopt": len(gaps),
                 "dryRun": True,
                 "byLocale": dict(by_locale),
+                "sameAsSource": len(copies),
                 "keys": [
                     {
                         "locale": g.locale,
@@ -154,7 +165,8 @@ def op_adopt(cfg: ProjectConfig, req: AdoptRequest) -> OpResult:
             command="adopt",
             summary="nothing to adopt",
             lines=lines,
-            data={"adopted": 0, "byLocale": {}, "dryRun": False, "heldHumanConflicts": held_rows},
+            data={"adopted": 0, "byLocale": {}, "dryRun": False, "heldHumanConflicts": held_rows,
+                  "sameAsSource": len(copies)},
         )
 
     renamed = stamp_gaps(cfg, gaps, req, catalog, trigger="adopt-catalogue")
@@ -168,6 +180,7 @@ def op_adopt(cfg: ProjectConfig, req: AdoptRequest) -> OpResult:
         data={
             "adopted": len(gaps),
             "renamed": renamed,
+            "sameAsSource": len(copies),
             "heldHumanConflicts": held_rows,
             "byLocale": dict(by_locale),
             "dryRun": False,

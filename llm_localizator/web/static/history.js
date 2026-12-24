@@ -5,6 +5,9 @@
   if (!page || page.dataset.page !== "history" || !root || !select) return;
 
   var command = "";
+  var list = window.uiEl("div", "");  // history-runs.js adds its own card next to this one
+  while (root.firstChild) list.appendChild(root.firstChild);
+  root.appendChild(list);
 
   function uiT(key, fallback) {
     return (window.uiT || function (k, f) { return f != null ? f : k; })(key, fallback);
@@ -56,14 +59,14 @@
     if (command) params.command = command;
     return LLMApi.apiGet("/api/actions", params).then(function (data) {
       if (!data || data.ok === false || !data.actions) {
-        root.replaceChildren(el("p", "empty-state", (data && data.error) || uiT("history_failed", "Could not load history.")));
+        list.replaceChildren(el("p", "empty-state", (data && data.error) || uiT("history_failed", "Could not load history.")));
         return;
       }
       var card = el("div", "settings-card");
       card.appendChild(filter(data.commands || []));
       card.appendChild(data.actions.length ? table(data.actions)
         : el("p", "empty-state", uiT("history_none", "Nothing recorded yet.")));
-      root.replaceChildren(card);
+      list.replaceChildren(card);
     });
   }
 

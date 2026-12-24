@@ -188,20 +188,12 @@ def op_workflow_run(cfg: ProjectConfig, req: WorkflowRequest) -> OpResult:
         if req.name == "default" and not (getattr(cfg, "workflows", None) or {}):
             spec = WorkflowSpec(name="default")
         else:
-            return OpResult(
-                ok=False,
-                exit_code=64,
-                command="workflow",
-                summary=f"unknown workflow {req.name!r}",
-            )
+            return OpResult.fail("workflow", f"unknown workflow {req.name!r}", exit_code=64)
 
     if req.resume:
         got = workflow_run.resume_run(cfg, spec, req.resume)
         if got is None:
-            return OpResult(
-                ok=False, exit_code=64, command="workflow",
-                summary=f"unknown workflow run {req.resume!r}",
-            )
+            return OpResult.fail("workflow", f"unknown workflow run {req.resume!r}", exit_code=64)
         return got
 
     # A workflow's own locale scope narrows the run; an explicit request narrows further.
@@ -209,10 +201,11 @@ def op_workflow_run(cfg: ProjectConfig, req: WorkflowRequest) -> OpResult:
         scoped = [loc for loc in (req.locales or spec.locales) if loc in spec.locales]
         if not scoped:
             # An empty list means "every language" further on (code health O2).
-            return OpResult(
-                ok=False, exit_code=64, command="workflow",
-                summary=f"workflow {spec.name!r} covers only {', '.join(spec.locales)}; "
+            return OpResult.fail(
+                "workflow",
+                f"workflow {spec.name!r} covers only {', '.join(spec.locales)}; "
                         f"not {', '.join(req.locales or [])}",
+                exit_code=64,
             )
         req = WorkflowRequest(**{**req.__dict__, "locales": scoped})
     return workflow_run.start_run(cfg, spec, req)

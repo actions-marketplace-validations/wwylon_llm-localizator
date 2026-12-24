@@ -20,7 +20,7 @@ PROFILE = LocaleProfile(
     stopwords=frozenset("el la los las una que para con por es son este esta como pero sin más de en a o dos has del al sur".split()),
     letters="áéíóúñü",
     gettext_plural_forms="nplurals=2; plural=(n != 1);",
-    gettext_three_slots=("one", "many", "other"),  # "many": 1 000 000
+    gettext_file_slots=("one", "many", "other"),  # "many": 1 000 000
     expansion_band=(1.1, 1.35),
     decimal_mark=",",
     english_word_collisions=frozenset({"a"}),

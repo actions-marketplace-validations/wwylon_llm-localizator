@@ -6,6 +6,8 @@ Both are written on accept; readers infer ``provider`` when legacy rows omit it.
 
 from __future__ import annotations
 
+from ..core.provider_kinds import CLOUD_KINDS, ENGINE_KINDS, LOCAL_KINDS
+
 __all__ = [
     "PROVIDERS",
     "PROVIDER_LOCAL",
@@ -17,21 +19,10 @@ __all__ = [
     "source_class",
 ]
 
-PROVIDERS = frozenset({
-    "ollama",
-    "ctranslate2",
-    "anthropic",
-    "openai",
-    "deepseek",
-    "deepl",
-    "openai_compat",
-    "human",
-    "agent",
-    "import",
-})
+PROVIDERS = ENGINE_KINDS | {"human", "agent", "import"}
 
-PROVIDER_LOCAL = frozenset({"ollama", "ctranslate2"})
-PROVIDER_CLOUD = frozenset({"anthropic", "deepl", "openai", "deepseek", "openai_compat"})
+PROVIDER_LOCAL = LOCAL_KINDS
+PROVIDER_CLOUD = CLOUD_KINDS
 
 
 def normalize_provider(kind: str | None) -> str:

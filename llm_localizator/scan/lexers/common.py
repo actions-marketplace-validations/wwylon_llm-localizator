@@ -1,34 +1,43 @@
-"""Helpers shared by the literal lexers: comments, escapes, balanced brackets, char literals.
+"""Helpers shared by the literal readers: escapes, quoted strings, balanced brackets, nested comments.
 
-Split out of ``scan/literals.py`` (M3); ``lexers.iter_literals`` picks one per language.
+Split out of ``scan/literals.py`` (M3); the rules of each language are in ``lexers/rules.py`` (step 5: E8).
 """
 
 from __future__ import annotations
 
 import re
-
-from ...core.languages import SourceLanguage
-
-
-def _only_indent_before(text: str, index: int) -> bool:
-    start = text.rfind("\n", 0, index) + 1
-    return text[start:index].strip() == ""
-
-
-def _skip_line_comment(text: str, index: int) -> int:
-    end = text.find("\n", index)
-    return len(text) if end < 0 else end
-
-
-def _skip_block(text: str, index: int, end_mark: str) -> int:
-    found = text.find(end_mark, index)
-    return len(text) if found < 0 else found + len(end_mark)
-
+from functools import lru_cache
 
 _ESCAPES = {"n": "\n", "t": "\t", "r": ""}
+_HEX_ESCAPE = re.compile(r"\\(?:u\{([0-9a-fA-F]{1,6})\}|u+([0-9a-fA-F]{4})|U([0-9a-fA-F]{8})|x([0-9a-fA-F]{2}))")
+_ANY_ESCAPE = re.compile(_HEX_ESCAPE.pattern + r"|\\(.)", re.S)
+_SURROGATE = re.compile("[\ud800-\udfff]")
 
 
-def _skip_balanced(text: str, index: int, opener: str, closer: str) -> int:
+def join_surrogates(text: str) -> str:
+    """``\\ud83d\\ude00`` is one emoji; half of a pair cannot be written to a file and becomes ``\\ufffd``."""
+    if _SURROGATE.search(text) is None:
+        return text
+    return text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
+
+
+def _escaped_char(m: re.Match) -> str:
+    code = next((g for g in m.groups()[:4] if g), None)
+    if code is not None:
+        value = int(code, 16)
+        return chr(value) if value <= 0x10FFFF else m.group()
+    char = m.group(5)
+    return _ESCAPES.get(char, char)
+
+
+def unescape(raw: str) -> str:
+    """The text of a string as a person reads it: ``Caf\\u00e9`` → ``Café``, ``\\"`` → ``"``."""
+    if "\\" not in raw:
+        return raw
+    return join_surrogates(_ANY_ESCAPE.sub(_escaped_char, raw))
+
+
+def skip_balanced(text: str, index: int, opener: str, closer: str) -> int:
     """Index after the bracket that closes the one at *index*, skipping nested quoted strings."""
     depth, i, n = 0, index, len(text)
     while i < n:
@@ -48,80 +57,88 @@ def _skip_balanced(text: str, index: int, opener: str, closer: str) -> int:
     return n
 
 
-def _read_escaped(text: str, index: int, quote: str, interp: str = "") -> tuple[int, str] | None:
-    """Read a quoted string starting at *index* (on the opening quote).
+_COMMENT_MARK = re.compile(r"/\*|\*/")
 
-    ``interp`` names the interpolation syntax whose expressions may hold quotes of their own:
-    ``swift`` (backslash, paren, expr) or ``dollar`` (``${expr}``, Kotlin/Scala/Dart). Each expression becomes ``{…}``.
+
+def skip_nested(text: str, index: int) -> int:
+    """Index after the ``*/`` that closes the comment at *index*, counting comments inside it."""
+    depth = 0
+    for m in _COMMENT_MARK.finditer(text, index):
+        depth += 1 if m.group() == "/*" else -1
+        if depth == 0:
+            return m.end()
+    return len(text)
+
+
+#: The marks that open an expression inside a string: mark, opening bracket, closing bracket.
+_INTERP = {"swift": ("\\(", "(", ")"), "dollar": ("${", "{", "}"), "csharp": ("{", "{", "}")}
+
+
+@lru_cache(maxsize=None)
+def _stops(quote: str, interp: str) -> re.Pattern[str]:
+    chars = {"\\", "\n", quote}
+    if interp:
+        chars.add(_INTERP[interp][0][0])
+    return re.compile("[" + "".join(re.escape(c) for c in sorted(chars)) + "]")
+
+
+def read_quoted(
+    text: str, index: int, *, multiline: bool = False, interp: str = "", escapes: str = "c",
+) -> tuple[int, str] | None:
+    """Read the string whose opening quote is at *index*: ``(index after it, its text)``, or None when it never closes.
+
+    *interp* names the syntax of expressions inside the string, which may hold quotes of their own: ``swift``
+    (backslash, bracket), ``dollar`` (``${…}``, Kotlin/Scala/Dart), ``csharp`` (``{…}``). An expression becomes ``{…}``;
+    a C# one without quotes stays as it is written.
+
+    *escapes*: ``c`` (backslash sequences), ``single`` (PHP ``'…'``: only ``\\'`` and ``\\\\``), ``doubled`` (C# ``@"…"``:
+    ``""`` is one quote), ``raw`` (none).
     """
+    quote = text[index]
+    stops = _stops(quote, interp)
+    parts: list[str] = []
     i = index + 1
-    n = len(text)
-    chars: list[str] = []
-    while i < n:
-        ch = text[i]
-        if interp == "swift" and ch == "\\" and text.startswith("(", i + 1):
-            i = _skip_balanced(text, i + 1, "(", ")")
-            chars.append("{…}")
-            continue
-        if interp == "dollar" and ch == "$" and text.startswith("{", i + 1):
-            i = _skip_balanced(text, i + 1, "{", "}")
-            chars.append("{…}")
-            continue
-        if ch == "\\":
-            if i + 1 >= n:
-                return None
-            chars.append(_ESCAPES.get(text[i + 1], text[i + 1]))
-            i += 2
+    while (m := stops.search(text, i)) is not None:
+        at = m.start()
+        parts.append(text[i:at])
+        ch = text[at]
+        if interp and text.startswith(_INTERP[interp][0], at):
+            mark, opener, closer = _INTERP[interp]
+            if interp == "csharp" and text.startswith("{{", at):
+                parts.append("{{")
+                i = at + 2
+                continue
+            end = skip_balanced(text, at + len(mark) - 1, opener, closer)
+            whole = text[at:end]
+            if interp == "csharp" and '"' not in whole:
+                parts.append(whole)
+            else:
+                parts.append("{…}")
+            i = end
             continue
         if ch == quote:
-            return i + 1, "".join(chars)
-        if ch == "\n" and quote != "`":
-            return None  # a stray quote must not swallow the rest of the file
-        chars.append(ch)
-        i += 1
+            if escapes == "doubled" and text.startswith(quote, at + 1):
+                parts.append(quote)
+                i = at + 2
+                continue
+            return at + 1, join_surrogates("".join(parts))
+        if ch == "\n":
+            if not multiline:
+                return None  # a stray quote must not swallow the rest of the file
+            parts.append(ch)
+            i = at + 1
+            continue
+        if ch != "\\":   # ``$name``: the first character of an expression mark, alone
+            parts.append(ch)
+            i = at + 1
+            continue
+        if escapes in ("doubled", "raw") or (escapes == "single" and text[at + 1:at + 2] not in ("'", "\\")):
+            parts.append(ch)
+            i = at + 1
+            continue
+        escape = _ANY_ESCAPE.match(text, at)
+        if escape is None:
+            return None  # the file ends after a backslash
+        parts.append(_escaped_char(escape))
+        i = escape.end()
     return None
-
-
-def skip_to(pattern: re.Pattern, text: str, index: int) -> int:
-    """First index at or after *index* where *pattern* (a class of characters that can start a token) matches.
-
-    M4: the lexers stepped one character at a time through plain code; a character none of their branches reacts to
-    only ever led to ``i += 1``, so jumping straight to the next candidate gives the same tokens.
-    """
-    m = pattern.search(text, index)
-    return m.start() if m else len(text)
-
-
-_SCRIPT_STARTS: dict[str, re.Pattern] = {}
-
-
-def script_starts(lang: SourceLanguage) -> re.Pattern:
-    """Characters that can open a comment, string, char literal or heredoc in *lang*."""
-    pattern = _SCRIPT_STARTS.get(lang.id)
-    if pattern is None:
-        chars = {"'", '"', "`", "<"}
-        chars.update(mark[0] for mark in lang.line_comments if mark)
-        if lang.block_comment and lang.block_comment[0]:
-            chars.add(lang.block_comment[0][0])
-        pattern = re.compile("[" + "".join(re.escape(c) for c in sorted(chars)) + "]")
-        _SCRIPT_STARTS[lang.id] = pattern
-    return pattern
-
-
-def _starts_comment(text: str, index: int, lang: SourceLanguage) -> str | None:
-    for mark in lang.line_comments:
-        if text.startswith(mark, index):
-            return "line"
-    if lang.block_comment and text.startswith(lang.block_comment[0], index):
-        return "block"
-    return None
-
-
-#: A char/rune literal: ``'a'``, ``'"'``, ``'\''``, ``'\n'``, ``'é'``, ``'\u{1F600}'``. Not a Rust lifetime (``'a``).
-_CHAR_LITERAL = re.compile(r"""'(?:\\(?:u\{[0-9a-fA-F]+\}|u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|[^\n])|[^'\\\n])'""")
-
-
-def _char_literal_end(text: str, i: int) -> int | None:
-    """End of the char literal at *i*, or None (M2: ``'"'`` opened a fake string in Go, C# and Rust)."""
-    m = _CHAR_LITERAL.match(text, i)
-    return m.end() if m else None

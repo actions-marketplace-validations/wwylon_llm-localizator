@@ -11,14 +11,16 @@ passed in as a plain dict.
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections import Counter
 from dataclasses import dataclass
+from functools import lru_cache
 
 from .wrong_language import check_wrong_language
 from .cldr import required_plural_categories
 from .dnt_spans import check_dnt_spans
 from .locales import profile
-from .icu import satisfied_categories
+from .icu import quoted_placeholders, satisfied_categories
 from .standards import MessageStandard, get_standard
 
 __all__ = [
@@ -166,6 +168,12 @@ class GlossaryIssue:
         return self.message
 
 
+@lru_cache(maxsize=16384)
+def _regex(pattern: str, flags: int = 0) -> re.Pattern:
+    """Compiled once. ``re`` keeps only 512 patterns, so a bigger glossary was compiled again for every text."""
+    return re.compile(pattern, flags)
+
+
 def term_pattern(term: str, *, allow_suffix: bool = False) -> str:
     """Build a word-boundary regex for a glossary term.
 
@@ -217,8 +225,42 @@ def _contains(haystack: str, term: str, *, locale: str, allow_suffix: bool = Fal
     if flags & re.IGNORECASE:
         # re.IGNORECASE misses ß/SS. Casefold both sides, then match exactly.
         pattern = term_pattern(term.casefold(), allow_suffix=allow_suffix)
-        return re.search(pattern, haystack.casefold()) is not None
-    return re.search(pattern, haystack, flags) is not None
+        return _regex(pattern).search(haystack.casefold()) is not None
+    return _regex(pattern, flags).search(haystack) is not None
+
+
+def _name_kept(translated: str, name: str, locale: str) -> bool:
+    """Whether a do-not-translate name stands in *translated*, also with what the language attaches to it.
+
+    A particle in another alphabet ends the name (``GitHub에서``, ``وGitHub``). In the same alphabet an ending counts up
+    to the length the language uses (``GitHubissa``, ``GitHubie``, ``GitHubs``), so ``Pass`` is not in ``Passwort``.
+    """
+    lang = profile(locale)
+    if not lang.segmented:
+        return name in translated
+    for m in re.finditer(re.escape(name), translated):
+        before, after = translated[:m.start()][-1:], translated[m.end():]
+        if _same_word(before, name[:1]):
+            continue
+        tail = 0
+        while tail < len(after) and _same_word(after[tail], name[-1:]):
+            tail += 1
+        ending = after[:tail]
+        if not ending or (len(name) >= 4 and ending.isalpha() and ending.islower() and (
+                ending == "s" or len(ending) <= lang.name_ending)):
+            return True
+    return False
+
+
+def _same_word(ch: str, neighbour: str) -> bool:
+    """Whether *ch* continues the word *neighbour* belongs to: a digit, ``_``, or a letter of the same alphabet."""
+    if not ch or not (ch.isalnum() or ch == "_"):
+        return False
+    return not (ch.isalpha() and neighbour.isalpha()) or _alphabet(ch) == _alphabet(neighbour)
+
+
+def _alphabet(ch: str) -> str:
+    return unicodedata.name(ch, "").split(" ", 1)[0]
 
 
 def _bare_label(text: str) -> str:
@@ -233,10 +275,11 @@ _DOMAIN_STOP = frozenset("""about after again against their there these those wh
 would could should other people using without within between through before under""".split())
 
 
-def domain_tokens(prompt_text: str) -> set[str]:
+@lru_cache(maxsize=64)
+def domain_tokens(prompt_text: str) -> frozenset[str]:
     """Distinctive words of the project description (5+ letters, not common English)."""
-    return {w for w in re.findall(r"[^\W\d_]{5,}", (prompt_text or "").casefold())
-            if w not in _DOMAIN_STOP}
+    return frozenset(w for w in re.findall(r"[^\W\d_]{5,}", (prompt_text or "").casefold())
+                     if w not in _DOMAIN_STOP)
 
 
 def check_domain_leak(en_val: str, translated: str, prompt_text: str | None) -> str | None:
@@ -322,8 +365,8 @@ def glossary_violations(
     # Do-not-translate terms must survive verbatim into the output. The source
     # side is always the source language, so it uses ordinary word boundaries.
     for term in glossary.get("doNotTranslate", []):
-        in_source = re.search(term_pattern(term), en_val) is not None
-        if in_source and not _contains(translated, term, locale=locale):
+        in_source = term in en_val and _regex(term_pattern(term)).search(en_val) is not None
+        if in_source and not _name_kept(translated, term, locale):
             problems.append(GlossaryIssue(
                 "missing-dnt", term,
                 f"do-not-translate term '{term}' missing from output",
@@ -528,6 +571,17 @@ def check_icu_structure(en_val: str, translated: str) -> str | None:
     return None
 
 
+def check_icu_apostrophe(en_val: str, translated: str) -> str | None:
+    """V55: a straight apostrophe right before a placeholder makes ICU libraries print the braces."""
+    names = sorted(quoted_placeholders(translated) - quoted_placeholders(en_val))
+    if not names:
+        return None
+    return (
+        f"an apostrophe right before {{{names[0]}}} makes ICU libraries print it as it stands: "
+        "use the typographic ’ or two apostrophes ('')"
+    )
+
+
 def icu_choice_args(text: str) -> list[tuple[str, str, tuple[str, ...]]]:
     """``(argument, kind, select keys)`` for every plural/select span, in order, deduplicated.
 
@@ -701,6 +755,10 @@ def validate_translation_detailed(
     meta = check_translator_meta(en_val, translated)
     if meta:
         warnings.append(ValidationFailure("V44", meta, severity="warning"))
+    if standard is None or standard.id == "icu":
+        swallowed = check_icu_apostrophe(en_val, translated)
+        if swallowed:
+            warnings.append(ValidationFailure("V55", swallowed, severity="warning"))
     if text_type:
         from .literalness import check_mirrored_structure
 
@@ -874,19 +932,38 @@ _AR_PREFIXES = ("\u0648\u0627\u0644", "\u0628\u0627\u0644", "\u0643\u0627\u0644"
 _AR_ARTICLE = "\u0627\u0644"
 
 
+@lru_cache(maxsize=4096)
+def _plain_source(en_val: str) -> tuple[str, str | None]:
+    """The source without placeholders, and the same in lower case when it is plain ASCII."""
+    plain = _PLACEHOLDER.sub(" ", en_val)
+    return plain, plain.lower() if plain.isascii() else None
+
+
+@lru_cache(maxsize=16384)
+def _source_term(term: str) -> tuple[re.Pattern, str | None]:
+    return (re.compile(rf"(?<![\w-]){re.escape(term)}(?:s|es)?(?![\w-])", re.IGNORECASE),
+            term.lower() if term.isascii() else None)
+
+
 def _term_in_source(term: str, en_val: str) -> bool:
     """Whether the English source uses ``term`` as a word of its own.
 
     A placeholder name (``{bid}``) and a hyphenated compound (``double-dummy``) are
     not the term, so neither demands its approved translation.
     """
-    plain = _PLACEHOLDER.sub(" ", en_val)
-    core = re.escape(term)
-    return re.search(rf"(?<![\w-]){core}(?:s|es)?(?![\w-])", plain, re.IGNORECASE) is not None
+    plain, lowered = _plain_source(en_val)
+    pattern, needle = _source_term(term)
+    # Most terms are not in the text; a plain search tells that much faster than the pattern does.
+    if lowered is not None and needle is not None and needle not in lowered:
+        return False
+    return pattern.search(plain) is not None
 
 
+@lru_cache(maxsize=8192)
 def _fold(text: str) -> str:
     """Case, combining marks (Arabic harakat, Polish accents) and ``l``-stroke removed."""
+    if text.isascii():
+        return text.casefold()
     import unicodedata
 
     decomposed = unicodedata.normalize("NFD", text)
@@ -916,14 +993,14 @@ def _contains_morphological(haystack: str, term: str, locale: str) -> bool:
         if base.endswith("\u0629") and len(base) > 3:  # ta marbuta drops in plurals: توزيعة -> توزيعات
             base = base[:-1]
         prefixes = "|".join(re.escape(p) for p in _AR_PREFIXES)
-        return re.search(rf"(?<!\w)(?:{prefixes})?{re.escape(base)}\w{{0,3}}(?!\w)", hay) is not None
+        return _regex(rf"(?<!\w)(?:{prefixes})?{re.escape(base)}\w{{0,3}}(?!\w)").search(hay) is not None
     if not lang.inflects:
         # Regular plurals and simple endings (Tisch/Tische, table/tables, tournoi/tournois).
-        return re.search(rf"(?<!\w){re.escape(folded)}(?:{_PLURAL_ENDINGS})?(?!\w)", hay) is not None
+        return _regex(rf"(?<!\w){re.escape(folded)}(?:{_PLURAL_ENDINGS})?(?!\w)").search(hay) is not None
     prefix_len = max(4, len(folded) - 3)
     if prefix_len >= len(folded):
         stem = folded[:-1] if len(folded) >= 4 and folded[-1] in "aeiouy" else folded
-        return re.search(rf"(?<!\w){re.escape(stem)}\w{{0,3}}(?!\w)", hay) is not None
+        return _regex(rf"(?<!\w){re.escape(stem)}\w{{0,3}}(?!\w)").search(hay) is not None
     return folded[:prefix_len] in hay
 
 
@@ -949,7 +1026,7 @@ def _contains_forbidden(haystack: str, term: str, locale: str, *, approved: str 
     # would match the approved form itself, so such a variant matches exactly only.
     if approved and _fold(approved).startswith(stem):
         return False
-    return re.search(rf"(?<!\w){re.escape(stem)}\w{{0,4}}(?!\w)", _fold(haystack)) is not None
+    return _regex(rf"(?<!\w){re.escape(stem)}\w{{0,4}}(?!\w)").search(_fold(haystack)) is not None
 
 
 # Sentence punctuation that follows a URL/email in prose but is not part of it.

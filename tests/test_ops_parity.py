@@ -37,6 +37,8 @@ from llm_localizator.ops.types import (
     DiscussRequest,
     BulkClearRequest,
     PlaceholderRenameRequest,
+    PreviewRequest,
+    UndoRequest,
     PatchRequest,
     ScanDecideRequest,
     MigrateRequest,
@@ -76,6 +78,8 @@ _COMMAND_REQUESTS = {
     "documents": DocumentsRequest,
     "run-documents": DocumentsRequest,
     "estimate-cost": EstimateCostRequest,
+    "preview": PreviewRequest,
+    "undo": UndoRequest,
     "ingest-visual": IngestVisualRequest,
     "analytics": AnalyticsRequest,
     "metrics": MetricsRequest,
@@ -113,6 +117,8 @@ _WEB_ONLY = frozenset({
     "check_script", "check_digraphs", "check_length",
     # Web Ops validate summary payload (CLI prints findings; no twin flags).
     "detail", "findings_limit",
+    # The texts a person saw in the web preview (``expected``); a CLI run plans and writes in one step.
+    "expected",
 })
 
 
@@ -134,7 +140,7 @@ def test_ops_request_fields_covered_by_manifest() -> None:
                     continue
                 if f.name in ("submit", "inline", "text", "confirm", "namespaces", "files",
                               "check_script", "check_digraphs", "check_length",
-                              "detail", "findings_limit"):
+                              "detail", "findings_limit", "expected"):
                     continue
             aliases = _FIELD_ALIASES.get(f.name, {f.name})
             if aliases.isdisjoint(dests):

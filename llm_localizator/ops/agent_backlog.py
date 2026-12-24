@@ -103,12 +103,7 @@ def op_agent_backlog(cfg: ProjectConfig, req: AgentBacklogRequest) -> OpResult:
     if reasons:
         unknown = set(reasons) - GAP_REASONS
         if unknown:
-            return OpResult(
-                ok=False,
-                exit_code=64,
-                command="agent-backlog",
-                summary=f"unknown reason(s): {sorted(unknown)}",
-            )
+            return OpResult.fail("agent-backlog", f"unknown reason(s): {sorted(unknown)}", exit_code=64)
 
     gaps = list(
         iter_catalogue_gaps(
@@ -197,8 +192,7 @@ def _split_backlog(cfg: ProjectConfig, req: AgentBacklogRequest, gaps: list) -> 
     from .report_split import est_tokens
 
     if req.split not in ("locale", "namespace"):
-        return OpResult(ok=False, exit_code=64, command="agent-backlog",
-                        summary="--split must be locale or namespace")
+        return OpResult.fail("agent-backlog", "--split must be locale or namespace", exit_code=64)
     groups: dict[str, list] = {}
     for g in gaps:
         groups.setdefault(g.locale if req.split == "locale" else g.namespace or "(root)", []).append(g)

@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import dataclasses
+from dataclasses import replace
 from collections.abc import Callable
 from pathlib import Path
 
-from ..catalog import FlagStore, catalog_for
-from ..pipeline.manifest import only_keys_from
+from ..catalog import FlagStore, StateStore, catalog_for
+from ..pipeline.manifest import Plan, read_plan
 from ..pipeline.translate import run_translation
 from ..projects import ProjectConfig
 from ..projects.taskqueue import TaskqueueNotFound, tq_available
@@ -43,6 +44,8 @@ def _submit(cfg: ProjectConfig, req: TranslateRequest) -> OpResult:
         overrides["--keys"] = ",".join(req.keys)
     if req.manifest:
         overrides["--manifest"] = str(Path(req.manifest).resolve())
+    if req.preview:
+        overrides["--preview"] = req.preview
     if req.multi_sample is not None:
         overrides["--multi-sample"] = str(req.multi_sample)
     for flag, value in (
@@ -106,7 +109,17 @@ def _submit(cfg: ProjectConfig, req: TranslateRequest) -> OpResult:
             },
         )
     except TaskqueueNotFound as exc:
-        return OpResult(ok=False, exit_code=1, command="translate", summary=str(exc))
+        return OpResult.fail("translate", str(exc))
+
+
+def _plan(cfg: ProjectConfig, req: TranslateRequest) -> Plan:
+    """The texts of ``--preview ID``. It already says which texts, so nothing else may."""
+    others = [name for name in ("keys", "flagged", "manifest", "tags", "sample", "only_missing", "namespace", "namespaces",
+                                "icu_only", "plain_only", "collection") if getattr(req, name)]
+    if others:
+        raise ValueError("a preview already says which texts to translate; leave out "
+                         + ", ".join("--" + name.replace("_", "-") for name in others))
+    return read_plan(cfg, catalog_for(cfg), StateStore(cfg.state_root()), preview=req.preview)
 
 
 def op_translate(
@@ -126,19 +139,17 @@ def op_translate(
         try:
             cfg = load_config(cfg.config_path, engine_override=req.engine)
         except (ConfigError, EngineError) as exc:
-            return OpResult(ok=False, exit_code=64, command="translate", summary=str(exc))
+            return OpResult.fail("translate", str(exc), exit_code=64)
     req, early = apply_tags(cfg, req, "translate")
     if early is not None:
         return early
     if req.sample:
-        from dataclasses import replace
-
         from .layout_sample import layout_sample, parse_sample
 
         try:
             size = parse_sample(req.sample)
         except ValueError as exc:
-            return OpResult(ok=False, exit_code=64, command="translate", summary=str(exc))
+            return OpResult.fail("translate", str(exc), exit_code=64)
         req = replace(req, keys=layout_sample(cfg, size), sample=None)
     if req.collection and req.collection != "messages":
         from .documents import op_documents
@@ -148,15 +159,12 @@ def op_translate(
         try:
             coll = get_collection(cfg, req.collection)
         except ValueError as exc:
-            return OpResult(ok=False, exit_code=64, command="translate", summary=str(exc))
+            return OpResult.fail("translate", str(exc), exit_code=64)
         if coll.kind == "remote":
             from .content import op_content_translate
             return op_content_translate(cfg, req, coll.name, report=report)
         if coll.root is None:
-            return OpResult(
-                ok=False, exit_code=64, command="translate",
-                summary=f"collection {coll.name!r} has no directory",
-            )
+            return OpResult.fail("translate", f"collection {coll.name!r} has no directory", exit_code=64)
         return op_documents(cfg, DocumentsRequest(
             locales=req.locales,
             doc_dir=str(coll.root),
@@ -166,7 +174,17 @@ def op_translate(
         ))
 
     # Prefer tqdaemon for real work when tq is available (ADR-15).
-    blocked = _cloud_block(cfg, req)
+    plan = None
+    if req.preview:
+        try:
+            plan = _plan(cfg, req)
+        except (OSError, ValueError) as exc:
+            return OpResult.fail("translate", str(exc), exit_code=64)
+        req = replace(req, locales=req.locales or plan.locales, force=plan.force)
+        if not plan.texts:
+            return OpResult(ok=True, exit_code=0, command="translate", summary="nothing of the preview is left to do",
+                            lines=[*plan.messages(), "(100%) Nothing of the preview is left to do."])
+    blocked = _cloud_block(cfg, req, plan)
     if blocked is not None and not req.dry_run:
         return blocked
     if not req.dry_run and should_enqueue(
@@ -183,13 +201,13 @@ def op_translate(
         cfg = copy.deepcopy(cfg)
         cfg.apply_model_override(req.model)
 
-    only_keys = None
+    only_keys = plan.only_keys if plan is not None else None
     if req.manifest:
         try:
-            only_keys = only_keys_from(Path(req.manifest))
+            plan = read_plan(cfg, catalog, StateStore(cfg.state_root()), path=req.manifest, force=req.force)
         except (OSError, ValueError) as exc:
-            return OpResult(ok=False, exit_code=1, command="translate",
-                            summary=f"cannot read manifest {req.manifest}: {exc}")
+            return OpResult.fail("translate", f"cannot read manifest {req.manifest}: {exc}")
+        only_keys = plan.only_keys
         if not only_keys:
             return OpResult(ok=True, exit_code=0, command="translate", summary="the manifest lists no keys",
                             lines=["(100%) The manifest lists no keys - nothing to do."])
@@ -210,13 +228,7 @@ def op_translate(
             model = req.model or cfg.model_for(loc)
             model_err = check_ollama_model(cfg, model)
             if model_err:
-                return OpResult(
-                    ok=False,
-                    exit_code=1,
-                    command="translate",
-                    summary=model_err,
-                    lines=[model_err],
-                )
+                return OpResult.fail("translate", model_err, lines=[model_err])
 
     provider = provider_for_locale(cfg, locales[0] if locales else "default")
     lines: list[str] = []
@@ -226,6 +238,8 @@ def op_translate(
         if report is not None:
             report(msg)
 
+    for message in plan.messages() if plan is not None else ():
+        _report(message)
     if tq_available() is False and not req.dry_run:
         _report("tqdaemon (tq) not on PATH — running translate locally.")
 
@@ -247,6 +261,7 @@ def op_translate(
         force=req.force,
         dry_run=req.dry_run,
         only_keys=only_keys,
+        chosen=bool(req.preview),
         multi_sample=req.multi_sample,
         named_keys=list(req.keys) if req.keys else None,
         pre_translate=req.pre_translate,
@@ -281,26 +296,26 @@ def op_translate(
     )
 
 
-def _cloud_block(cfg: ProjectConfig, req: TranslateRequest) -> OpResult | None:
+def _cloud_block(cfg: ProjectConfig, req: TranslateRequest, plan: Plan | None = None) -> OpResult | None:
     """Refuse a cloud run that has no key list or whose ceiling exceeds the budget."""
     from ..catalog.cloud_cost import paying_cloud_kind
-    from .estimate_cost import op_estimate_cost
+    from .estimate_cost import billed_texts, op_estimate_cost, quote_texts
     from .types import EstimateCostRequest
 
     locales = list(req.locales) if req.locales else list(cfg.active_targets())
     if not any(paying_cloud_kind(cfg, loc) for loc in locales):
         return None
     mode = getattr(cfg, "budget_mode", "on_request") or "on_request"
-    if mode == "on_request" and not req.keys:
+    if mode == "on_request" and not req.keys and plan is None:
         summary = (
-            "cloud mode is on_request: pass --keys namespace.key "
+            "cloud mode is on_request: pass --keys namespace.key, run `preview` and pass --preview ID, "
             'or set [budget] mode = "dynamic"'
         )
-        return OpResult(
-            ok=False, exit_code=1, command="translate",
-            summary=summary, lines=[summary],
-        )
-    quote = op_estimate_cost(cfg, EstimateCostRequest(
+        return OpResult.fail("translate", summary, lines=[summary])
+    quote = quote_texts(
+        cfg, locales, billed_texts(cfg, [row for row in plan.texts if row[0] in locales]),
+        batch_size=req.batch_size, named=True,
+    ) if plan is not None else op_estimate_cost(cfg, EstimateCostRequest(
         locales=locales,
         namespace=req.namespace,
         namespaces=req.namespaces,
@@ -309,12 +324,5 @@ def _cloud_block(cfg: ProjectConfig, req: TranslateRequest) -> OpResult | None:
         collection=req.collection,
     ))
     if not quote.ok or (not quote.data.get("local") and not quote.data.get("allowed", False)):
-        return OpResult(
-            ok=False,
-            exit_code=1,
-            command="translate",
-            summary=quote.summary,
-            lines=quote.lines,
-            data=quote.data,
-        )
+        return OpResult.fail("translate", quote.summary, lines=quote.lines, data=quote.data)
     return None

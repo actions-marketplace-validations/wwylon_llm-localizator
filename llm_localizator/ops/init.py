@@ -22,9 +22,7 @@ from .types import InitRequest, OpResult
 
 
 def _usage_error(summary: str, *lines: str) -> OpResult:
-    return OpResult(
-        ok=False, exit_code=64, command="init", summary=summary, lines=list(lines),
-    )
+    return OpResult.fail("init", summary, exit_code=64, lines=list(lines))
 
 
 def _clean_targets(targets: list[str] | None, source_locale: str) -> list[str]:
@@ -78,11 +76,8 @@ def op_init(req: InitRequest) -> OpResult:
     lines: list[str] = []
 
     if config_path.exists() and not req.taskqueue and not req.force:
-        return OpResult(
-            ok=False,
-            exit_code=1,
-            command="init",
-            summary=f"{CONFIG_FILENAME} already exists",
+        return OpResult.fail(
+            "init", f"{CONFIG_FILENAME} already exists",
             lines=[f"{config_path} already exists"],
         )
 
@@ -155,11 +150,8 @@ def op_init(req: InitRequest) -> OpResult:
             lines.append(f"  scan {', '.join(src_dirs)}; accepted texts will go to {template}")
         else:
             if detected is None:
-                return OpResult(
-                    ok=False,
-                    exit_code=1,
-                    command="init",
-                    summary="could not detect catalogue layout",
+                return OpResult.fail(
+                    "init", "could not detect catalogue layout",
                     lines=[
                         f"No message catalogue for '{req.source_locale}' found under {root}.",
                         "Put your source strings in one of these places, or say where they are.",

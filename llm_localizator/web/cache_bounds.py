@@ -9,7 +9,6 @@ from typing import TypeVar
 __all__ = [
     "STATES_CAP",
     "LOCK_MAP_CAP",
-    "bounded_put",
     "bounded_lock",
 ]
 
@@ -17,21 +16,7 @@ STATES_CAP = 8  # default project + a handful of recently selected ones
 LOCK_MAP_CAP = 64
 
 K = TypeVar("K")
-V = TypeVar("V")
 
-
-def bounded_put(cache: OrderedDict[K, V] | dict[K, V], key: K, value: V, *, cap: int) -> None:
-    """Insert ``key`` and drop the oldest entries when over ``cap``."""
-    if isinstance(cache, OrderedDict):
-        cache.pop(key, None)
-        cache[key] = value
-        while len(cache) > cap:
-            cache.popitem(last=False)
-        return
-    cache.pop(key, None)
-    cache[key] = value
-    while len(cache) > cap:
-        cache.pop(next(iter(cache)))
 
 
 def bounded_lock(

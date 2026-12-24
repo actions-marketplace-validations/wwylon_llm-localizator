@@ -7,14 +7,13 @@ Supports prompt caching (``cache_control``) and Message Batches (~50% off).
 from __future__ import annotations
 
 import json
-import os
-import sys
-import time
-import urllib.error
 import urllib.request
+from datetime import datetime
 
-from .base import CompletionRequest, Provider, ProviderError
-from .batch import PartialBatchError, batch_custom_ids, best_effort_cancel, fetch_jsonl
+from .base import CompletionRequest, OutputLimitError, Provider, ProviderError
+from .batch import (
+    BatchRow, BatchStatus, PartialBatchError, batch_id_of, best_effort_cancel, fetch_jsonl, run_batch,
+)
 from .http_retry import urlopen_json
 from .keys import candidate_vars, resolve_api_key
 
@@ -56,16 +55,69 @@ def _text_from_message(body: dict) -> str:
     ).strip()
 
 
-def _batch_note(message: str) -> None:
-    """One progress line on stderr (never the key or the text being translated)."""
+class _MessageBatches:
+    """Addresses and answers of the Message Batches API for :func:`~.batch.run_batch`."""
+
+    name = "anthropic"
+    label = "Anthropic batch"
+
+    def __init__(self, headers: dict[str, str]) -> None:
+        self.headers = headers
+
+    def _request(self, path: str = "", method: str = "GET", body: dict | None = None) -> urllib.request.Request:
+        return urllib.request.Request(
+            f"{BATCHES_URL}{path}", headers=self.headers, method=method,
+            data=json.dumps(body).encode("utf-8") if body is not None else None)
+
+    def create(self, entries: list[tuple[str, dict]], tag: str) -> str:
+        body = {"requests": [{"custom_id": cid, "params": payload} for cid, payload in entries]}
+        return batch_id_of(urlopen_json(self._request("", "POST", body), 300, "Anthropic", resend=False), "Anthropic")
+
+    def status(self, batch_id: str) -> BatchStatus:
+        body = urlopen_json(self._request(f"/{batch_id}"), 60, "Anthropic")
+        state = body.get("processing_status") or "waiting"
+        counts = body.get("request_counts") or {}
+        done = sum(int(counts.get(k) or 0) for k in ("succeeded", "errored", "canceled", "expired"))
+        # A cancelled or expired batch also ends as "ended"; each result says what became of it.
+        return BatchStatus("ended" if state == "ended" else "running", f"{state}, {done} done", body)
+
+    def rows(self, batch_id: str, status: BatchStatus) -> list[BatchRow]:
+        out = []
+        for row in fetch_jsonl(self._request(f"/{batch_id}/results"), "Anthropic"):
+            result = row.get("result") if isinstance(row.get("result"), dict) else {}
+            message = result.get("message") if isinstance(result.get("message"), dict) else {}
+            item = BatchRow(str(row.get("custom_id") or ""), usage=_usage_from_body(message.get("usage")))
+            if result.get("type") != "succeeded":
+                err = result.get("error") or {}
+                item.error = f"{err.get('type', result.get('type'))} {err.get('message', '')}".strip()
+            elif message.get("stop_reason") == "max_tokens":
+                item.error = "hit token limit"
+            else:
+                item.text = _text_from_message(message) or None
+                item.error = "" if item.text else "returned empty text"
+            out.append(item)
+        return out
+
+    def recent(self) -> list[dict]:
+        # The API stores no label of ours: a lost batch is recognised by its size and time, then by its custom ids.
+        rows = urlopen_json(self._request("?limit=100"), 60, "Anthropic").get("data") or []
+        return [{"id": r["id"], "created": _epoch(r.get("created_at")),
+                 "count": sum(int(v or 0) for v in (r.get("request_counts") or {}).values())} for r in rows]
+
+    def cancel(self, batch_id: str) -> None:
+        best_effort_cancel(self._request(f"/{batch_id}/cancel", "POST"))
+
+
+def _epoch(stamp: object) -> float:
     try:
-        print(message, file=sys.stderr, flush=True)
-    except OSError:
-        pass
+        return datetime.fromisoformat(str(stamp).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return 0.0
 
 
 class AnthropicProvider(Provider):
     kind = "anthropic"
+    batch_api = True
 
     def __init__(
         self,
@@ -154,7 +206,7 @@ class AnthropicProvider(Provider):
         text = _text_from_message(body)
         self.last_usage = _usage_from_body(body.get("usage"))
         if body.get("stop_reason") == "max_tokens":
-            raise ProviderError("Anthropic hit the token limit (stop_reason=max_tokens)")
+            raise OutputLimitError("Anthropic hit the token limit (stop_reason=max_tokens)")
         if not text:
             raise ProviderError("Anthropic returned an empty response")
         return text
@@ -169,120 +221,16 @@ class AnthropicProvider(Provider):
             raise ProviderError(self._missing_key_message())
         self.last_usage = None
         # Batch cache TTL is 1h so a long poll still reuses the prefix.
-        entries = []
-        cids = batch_custom_ids([r.custom_id for r in requests])
-        for cid, request in zip(cids, requests):
-            entries.append({
-                "custom_id": cid,
-                "params": self._message_payload(request, cache_ttl="1h"),
-            })
-        create_req = urllib.request.Request(
-            BATCHES_URL,
-            data=json.dumps({"requests": entries}).encode("utf-8"),
-            headers=self._headers(batch=True),
-            method="POST",
-        )
-        # Creation timeout: generous; polling uses each request's timeout sum.
-        created = urlopen_json(create_req, max(r.timeout_s for r in requests), "Anthropic")
-        batch_id = created.get("id")
-        if not batch_id:
-            raise ProviderError("Anthropic Message Batch create returned no id")
-        deadline = time.monotonic() + max(120, sum(max(30, r.timeout_s) for r in requests))
-        poll_s = float(requests[0].options.get("batch_poll_s") or 2.0)
-        every_s = float(requests[0].options.get("batch_progress_s") or 30.0)
-        started = time.monotonic()
-        next_note = started
-        _batch_note(
-            f"Anthropic batch {batch_id}: {len(requests)} request(s) submitted. Batches run "
-            "asynchronously at about half price; expect minutes, not seconds."
-        )
-        while True:
-            if time.monotonic() > deadline:
-                best_effort_cancel(urllib.request.Request(
-                    f"{BATCHES_URL}/{batch_id}/cancel",
-                    headers=self._headers(batch=True), method="POST",
-                ))
-                raise ProviderError(f"Anthropic Message Batch {batch_id} timed out (cancel requested)")
-            status_req = urllib.request.Request(
-                f"{BATCHES_URL}/{batch_id}",
-                headers=self._headers(batch=True),
-                method="GET",
-            )
-            status = urlopen_json(status_req, 60, "Anthropic")
-            processing = status.get("processing_status") or ""
-            if processing != "ended" and time.monotonic() >= next_note:
-                next_note = time.monotonic() + every_s
-                counts = status.get("request_counts") or {}
-                done = sum(int(counts.get(k) or 0) for k in ("succeeded", "errored", "canceled", "expired"))
-                _batch_note(
-                    f"Anthropic batch {batch_id}: {processing or 'waiting'}, {done}/{len(requests)} done, "
-                    f"{int(time.monotonic() - started)}s elapsed"
-                )
-            if processing == "ended":
-                _batch_note(f"Anthropic batch {batch_id}: ended after {int(time.monotonic() - started)}s")
-                break
-            if processing in {"canceled", "expired"}:
-                raise ProviderError(
-                    f"Anthropic Message Batch {batch_id} ended as {processing}"
-                )
-            time.sleep(poll_s)
-        results_req = urllib.request.Request(
-            f"{BATCHES_URL}/{batch_id}/results",
-            headers=self._headers(batch=True),
-            method="GET",
-        )
-        # Results endpoint returns JSONL (one result object per line).
-        rows = fetch_jsonl(results_req, "Anthropic")
-        by_id: dict[str, dict] = {}
-        total_in = total_out = total_cache_read = total_cache_write = 0
-        for row in rows:
-            cid = str(row.get("custom_id") or "")
-            by_id[cid] = row
-            result = row.get("result") or {}
-            msg = result.get("message") if isinstance(result, dict) else None
-            if isinstance(msg, dict):
-                usage = _usage_from_body(msg.get("usage"))
-                if usage:
-                    total_in += usage.get("input_tokens", 0)
-                    total_out += usage.get("output_tokens", 0)
-                    total_cache_read += usage.get("cache_read_input_tokens", 0)
-                    total_cache_write += usage.get("cache_creation_input_tokens", 0)
-        self.last_usage = {
-            "input_tokens": total_in,
-            "output_tokens": total_out,
-            "batch": True,  # priced at the batch rate
-        }
-        if total_cache_read:
-            self.last_usage["cache_read_input_tokens"] = total_cache_read
-        if total_cache_write:
-            self.last_usage["cache_creation_input_tokens"] = total_cache_write
+        payloads = [self._message_payload(r, cache_ttl="1h") for r in requests]
+        try:
+            texts, self.last_usage = run_batch(self.batch_service(), requests, payloads, journal=self.batch_journal)
+        except PartialBatchError as exc:
+            self.last_usage = exc.usage  # type: ignore[attr-defined]
+            raise
+        return texts
 
-        texts: list[str | None] = []
-        errors: dict[int, str] = {}
-        for i, cid in enumerate(cids):
-            row = by_id.get(cid)
-            result = (row or {}).get("result") or {}
-            rtype = result.get("type") if isinstance(result, dict) else None
-            msg = (result.get("message") or {}) if isinstance(result, dict) else {}
-            text = _text_from_message(msg) if rtype == "succeeded" else ""
-            if not row:
-                errors[i] = "missing result"
-            elif rtype != "succeeded":
-                err = (result.get("error") or {}) if isinstance(result, dict) else {}
-                errors[i] = f"{err.get('type', rtype)} {err.get('message', '')}".strip()
-            elif msg.get("stop_reason") == "max_tokens":
-                errors[i] = "hit token limit"
-            elif not text:
-                errors[i] = "returned empty text"
-            texts.append(None if i in errors else text)
-        if errors:
-            first = next(iter(errors.items()))
-            raise PartialBatchError(
-                f"Anthropic Message Batch: {len(errors)}/{len(cids)} item(s) failed "
-                f"(e.g. {cids[first[0]]}: {first[1]})",
-                texts, errors,
-            )
-        return texts  # type: ignore[return-value]
+    def batch_service(self) -> _MessageBatches:
+        return _MessageBatches(self._headers(batch=True))
 
     def health_check(self) -> bool:
         return bool(self.api_key)

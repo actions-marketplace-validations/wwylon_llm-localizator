@@ -81,12 +81,9 @@ def op_quality(cfg: ProjectConfig | None, req: QualityRequest) -> OpResult:
                 work = adhoc_config(req, Path(tmp))
                 return _score_and_report(work, req)
         except ConfigError as exc:
-            return OpResult(ok=False, exit_code=1, command="quality", summary=str(exc), lines=[str(exc)])
+            return OpResult.fail("quality", str(exc), lines=[str(exc)])
     if cfg is None:
-        return OpResult(
-            ok=False, exit_code=1, command="quality",
-            summary="no project: pass --path-template, or run inside a project",
-        )
+        return OpResult.fail("quality", "no project: pass --path-template, or run inside a project")
     return _score_and_report(cfg, req)
 
 

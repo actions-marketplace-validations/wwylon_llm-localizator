@@ -6,6 +6,104 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.6.14] - 2026-12-24
+
+### Added
+
+- **`preview` shows what a translate run would do before it runs:** how many texts per language, why, which are left alone, and the
+  most it can cost. `translate --preview ID` then does exactly those texts, and names the ones that changed since.
+- **The same in the web app.** Reports → History compares two runs and undoes one; Operations → preview has a button "Translate exactly
+  these"; the editor has "Why this status?"; Usage & costs lists waiting paid batches.
+- **`analytics --compare A B` puts two runs side by side:** score, coverage, cost and time. Each run now records these at its end; older
+  runs show "not recorded".
+- **`estimate-cost --preview ID`** prices only the texts of a preview. **`analytics --runs-only`** skips the slow part.
+- **`batches` lists paid cloud batches that are still waiting,** with an estimate of their cost. It only reads.
+- **Help for `.llm-localize.toml` in your editor.** `settings-schema --write` puts a JSON Schema next to your settings file. Editors
+  that use Taplo (VS Code: "Even Better TOML") then complete setting names, explain them and mark mistakes. Every setting is now
+  described in `docs/configuration.md`.
+- **`undo` brings back the texts from before one run** (`translate`, `improve`, `review`), also when the run was killed half-way. What
+  people changed, approved or locked afterwards stays. It shows the changes first and needs `--confirm`. An undo can be undone.
+- **`explain-skip --key app.save` tells you why a text is or is not translated,** per language, and what else is known about it:
+  rejected, flagged, low score, draft waiting, edited outside.
+- **Unsaved text is kept in the web editor.** Changing the tab, language, page or screen no longer drops what you typed. It stays in that browser tab until you save it.
+
+- **Seven more languages with their own rules:** Serbian (Cyrillic and Latin), Bosnian, Belarusian, Lithuanian, Latvian, Irish and
+  Welsh. Every other language now also gets its correct plural forms. After the update, `validate` may list plurals that miss a
+  form in these languages; `improve --keys …` fills them.
+- **Check V55** warns about a straight apostrophe right before a placeholder (`d'{name}`). ICU libraries then print `{name}` to
+  the reader. New translations are repaired by themselves.
+
+### Changed
+
+- **`adopt` skips texts that are still equal to the source** and says how many. Frozen languages are only touched when you name
+  them with `--locales`. `--limit` counts the adopted keys, not the skipped ones.
+- **Faster.** `validate` with a glossary takes about a quarter of the time (without one, a fifth less), and commands start in less than
+  half the time. In the web editor, the list of texts of a big project and the history of one text open many times faster.
+- **Approving or locking many texts sends one request for up to 200 of them,** not one for each text.
+- **Fewer model calls when scoring.** Texts of one or two words are scored by the judge, so they are no longer also translated
+  back for nothing.
+- **`review` no longer locks the project while the model works**, so people can go on editing.
+- **A cloud batch that takes too long is no longer cancelled.** It is already paid for, so it keeps running and the next run
+  fetches its answers. `batches.json` in the budget folder remembers it (ids and hashes, no text, no key).
+
+### Fixed
+
+- **DeepL works again.** DeepL no longer accepts the key in the request body (it answers 403). It is now sent in the
+  `Authorization` header.
+- **The scanner reads strings correctly.** Escapes (`\n`, `\u2026`), raw strings, comments inside comments, heredocs and quotes
+  inside `${…}` no longer cut a text or hide the rest of a file. Python files are read with Python's own parser, so a sentence
+  written in several pieces is reported once, whole. The first scan after the update reads everything again, and a few texts
+  you accepted may be asked again because their wording was wrong before.
+- **Fewer wrong reports in React, Vue, HTML and Razor.** Code in `<script>` and in bound attributes is not reported as text.
+  Texts with quotes or apostrophes in them are reported whole.
+- **Plural forms come from Unicode CLDR.** Correct Hebrew, Khmer, Lao and Burmese plurals are no longer refused because of a
+  form these languages do not have. Older Hebrew `.po` files with four forms, and two-form `.po` files in any language, still work.
+- **A protected name with an ending is accepted:** `GitHub에서`, `وGitHub`, `GitHubissa`, `GitHubie`. Another word that only starts
+  the same ("Passwort" for "Pass") is still refused.
+- **Correct Polish is no longer reported** ("14 dni", "2,5 minuty", "stolik 2 przy oknie").
+- **A quoted brace (`'{'`) in an ICU text is not a syntax error.**
+- **Each text is scored and reviewed with the glossary of its own area.** `rescore`, `review` and the scoring step after
+  `translate` used all areas mixed together, so a word that is wrong in one area lowered the score in another.
+- **`improve --limit` counts only texts it may change,** and a score given by a judge model is no longer replaced by a weaker one.
+- **A text that was already right after its source changed is no longer listed as outdated for ever.**
+- **The translation memory and the history are correct:** a text that was not written to the file is not remembered, and a text
+  rescued by the second model carries that model's name. `review` counts corrections it had to refuse as rejected.
+- **Key calls written over several lines are found**, so their keys are not listed as unused.
+- **`agent-hardcoded --limit` and `--paths` no longer replace the full report.** A file that made the scanner fail is read again
+  next time, a change of the Python requirements starts a new scan, and `--paths` works for queued runs.
+- **A cloud batch is never paid twice.** A run that is stopped, loses its connection or waits too long continues with the same
+  batch the next time. Before, a slow batch was also sent again text by text at the full price, in the same run.
+- **Answers of an expired or cancelled OpenAI batch are used.** They are billed, but were thrown away.
+- **Sending a batch is not repeated when the reply gets lost.** The next run looks for the batch first.
+- **Every paid call is in the ledger:** answers that hit the token limit, refused texts of `translate --collection`, incomplete
+  DeepL answers, and the test translation of `guide`. A reply that is cut off half-way no longer stops the run.
+- **An Ollama answer cut off by the length limit is refused.** It used to be saved as if it were complete. A batch that is too
+  long is translated text by text.
+- **Two writers at the same time.** `find-replace`, `apply-near`, `normalize`, `rename-placeholder`, `bulk-clear`, `adopt`, `reconcile` and
+  approving read the text after they get the lock. A text that changed since the preview, or since you opened it, is not
+  overwritten and not approved.
+- **`review` no longer undoes edits made during its run.** An answer about a text that changed meanwhile is dropped and counted.
+- **The editor list follows the files.** After a git pull, a queued job or a hand edit it shows the new texts, and saving works.
+  When someone else was faster, the editor shows their text and the next save works.
+- **A slow answer from one project is never shown, or saved, in another** (Workflow, Glossary, Settings, documents).
+- **Saving keeps the details pane open.**
+- **`documents`:** blank parts are copied and never sent to a model. A new section no longer makes later runs translate the
+  unchanged ones again. A translation that a person edits during the run is kept, and the run says so.
+- **`unpack --replace --dest FOLDER`** also saves the replaced files of a folder that is not a registered project.
+- **Removing a language** changes the settings file under the project lock.
+- A workflow's *verify* step skips a text that changed after it was scored.
+- **A wrong type in `.llm-localize.toml` is always a clear message.** Many wrong values stopped the program with a Python error
+  (`places = 5`) or were taken as they were (`domain = 5`). Now the message names the setting, the expected type and the value.
+- **Requests to the web server and from agents are read strictly.** `"locales": "de"` means German, not "d" and "e"; the text
+  `"false"` means no (it used to count as yes, also for `confirm`); a wrong number is refused with 400. Accepting drafts with
+  `locales` now also respects "contribute only in tasks".
+- **Pull requests from `open-pr` name OpenAI, DeepSeek and OpenAI-compatible models as co-authors.** They were left out.
+
+### Removed
+
+- Python functions that nothing used, among them the modules `pipeline.candidate_commit` and `web.cache_ttl`, and `op_verify`.
+  No command, setting or web address changed.
+
 ## [0.6.13] - 2026-12-23
 
 ### Added

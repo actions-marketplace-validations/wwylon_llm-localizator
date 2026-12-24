@@ -32,13 +32,7 @@ def op_sync(cfg: ProjectConfig, req: SyncRequest) -> OpResult:
             outcome = submit(cfg, "sync")
             lines.append(outcome.message or f"sync submit exit {outcome.exit_code}")
         except TaskqueueNotFound as exc:
-            return OpResult(
-                ok=False,
-                exit_code=1,
-                command="sync",
-                summary=str(exc),
-                lines=lines,
-            )
+            return OpResult.fail("sync", str(exc), lines=lines)
     if req.diff and not req.dry_run and (
         result.manifest_added or result.manifest_changed or result.manifest_removed
     ):

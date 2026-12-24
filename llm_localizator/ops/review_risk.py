@@ -77,8 +77,7 @@ def risk_of(*, source: str, score: float | None, signals: list[str], status: str
 def op_review_risk(cfg: ProjectConfig, *, locale: str, limit: int = 50, fmt: str = "text") -> OpResult:
     command = "review-risk"
     if locale not in set(cfg.targets) | set(getattr(cfg, "frozen", []) or []):
-        return OpResult(ok=False, exit_code=2, command=command,
-                        summary=f"{locale} is not a target locale of {cfg.name}")
+        return OpResult.fail(command, f"{locale} is not a target locale of {cfg.name}", exit_code=2)
     catalog = catalog_for(cfg)
     stores = provenance_stores(cfg)
     state = stores.state.load(locale)

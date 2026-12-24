@@ -24,6 +24,7 @@ from pathlib import Path
 from ..core.cldr import language_name
 from ..core.hash import src_hash
 from ..catalog.io import atomic_write_text
+from ..catalog.mutation_lock import lock_when
 from ..providers import CompletionRequest, Provider, ProviderError, metered_complete
 
 __all__ = [
@@ -60,6 +61,11 @@ def _keep_alive_seconds(provider: Provider) -> float:
     except ValueError:
         return 0.0
     return value if value > 0 else 0.0
+
+
+def is_copied(section: str) -> bool:
+    """Metadata or blank space: it is copied as it is and never sent to the model."""
+    return not section.strip() or is_frontmatter(section)
 
 
 def is_frontmatter(section: str) -> bool:
@@ -115,8 +121,9 @@ def split_sections(text: str) -> list[str]:
 
 
 def join_sections(sections: list[str]) -> str:
-    """Reassemble, dropping empties so a failed section cannot leave a hole."""
-    return "".join(s for s in sections if s and s.strip())
+    """Put the sections together. Blank ones stay: without them the translation has fewer sections than the source,
+    and every later section is paired with the wrong one (code health A14)."""
+    return "".join(sections)
 
 
 @dataclass
@@ -126,13 +133,15 @@ class DocumentResult:
     failed: int = 0
     written: Path | None = None
     removed: Path | None = None
+    #: The translation was edited by someone else during the run, so it was not replaced.
+    changed: bool = False
     sections: list[str] = field(default_factory=list)
     # One row per section: {"index", "status", "problem"} -- the validation report.
     report: list[dict] = field(default_factory=list)
 
     @property
     def ok(self) -> bool:
-        return self.failed == 0
+        return self.failed == 0 and not self.changed
 
 
 def validate_section(source: str, translated: str) -> str | None:
@@ -276,10 +285,10 @@ def translate_document(
     if not sections:
         return result
 
-    previous = split_sections(
-        target_path.read_text(encoding="utf-8") if target_path.exists() else ""
-    )
+    found = _text_of(target_path)
+    previous = split_sections(found or "")
     state = state if state is not None else {}
+    records: dict[str, dict] = {}  # what this run knows about each section, by its position now
     out: list[str] = []
 
     # Reuse is keyed by the source section's hash, not its position, so
@@ -287,7 +296,8 @@ def translate_document(
     # English. Entries written before text was kept fall back to position.
     stored = {
         rec["src_sha"]: rec["text"]
-        for rec in state.values()
+        # Kept records first, so a section's own record (a person may have edited it since) wins over them.
+        for _key, rec in sorted(state.items(), key=lambda kv: not kv[0].startswith(_KEPT))
         if isinstance(rec, dict) and rec.get("src_sha") and rec.get("text")
     }
 
@@ -303,7 +313,7 @@ def translate_document(
         return None
 
     needs_llm = any(
-        not is_frontmatter(section) and reusable(i, src_hash(section)) is None
+        not is_copied(section) and reusable(i, src_hash(section)) is None
         for i, section in enumerate(sections)
     )
     warm_window = _keep_alive_seconds(provider) / 2
@@ -313,15 +323,18 @@ def translate_document(
         last_call = _now()
 
     for index, section in enumerate(sections):
-        if is_frontmatter(section):
+        if is_copied(section):
             out.append(section)
-            result.report.append({"index": index, "status": "frontmatter", "problem": None})
+            status = "frontmatter" if section.strip() else "blank"
+            result.report.append({"index": index, "status": status, "problem": None})
             continue
         digest = src_hash(section)
         cached = reusable(index, digest)
 
         if cached is not None:
             out.append(cached)
+            known = next((r for r in state.values() if isinstance(r, dict) and r.get("src_sha") == digest), {})
+            records[str(index)] = {**known, "src_sha": digest, "text": cached, "src": section}
             result.reused += 1
             result.report.append({"index": index, "status": "reused", "problem": None})
             continue
@@ -377,7 +390,7 @@ def translate_document(
 
         translated = translated if translated.endswith("\n") else translated + "\n\n"
         out.append(translated)
-        state[str(index)] = {"src_sha": digest, "model": model, "text": translated, "src": section}
+        records[str(index)] = {"src_sha": digest, "model": model, "text": translated, "src": section}
         result.translated += 1
         result.report.append({"index": index, "status": "translated", "problem": None})
         report(f"[{index + 1}/{len(sections)}] section {index} -> {locale} "
@@ -387,18 +400,36 @@ def translate_document(
         result.sections = out
         return result
 
-    if not result.ok:
-        # All-or-nothing: remove the target so the page falls back to English
-        # rather than serving a partially translated legal document.
-        if target_path.exists():
-            target_path.unlink()
-            result.removed = target_path
-            report(f"    removed {target_path} -- falling back to source language")
-        # Finished sections stay in *state* so the next run resumes after them.
-        return result
-
-    target_path.parent.mkdir(parents=True, exist_ok=True)
-    atomic_write_text(target_path, join_sections(out))
-    result.written = target_path
-    result.sections = out
+    with lock_when(project, project is not None):
+        if _text_of(target_path) != found:
+            # A person saved this document while the model worked: their text wins, and what was paid for is kept.
+            result.changed = True
+            report(f"    kept {target_path} -- it was edited during this run; run it again")
+        elif result.failed:
+            # All-or-nothing: remove the target so the page falls back to English
+            # rather than serving a partially translated legal document.
+            if found is not None:
+                target_path.unlink()
+                result.removed = target_path
+                report(f"    removed {target_path} -- falling back to source language")
+        else:
+            target_path.parent.mkdir(parents=True, exist_ok=True)
+            atomic_write_text(target_path, join_sections(out))
+            result.written = target_path
+            result.sections = out
+    if result.written:
+        state.clear()  # positions of an older version of the document must not outlive it
+        state.update(records)
+    else:
+        # The next run finds finished sections by the hash of their source, wherever they are then.
+        for record in records.values():
+            state[_KEPT + record["src_sha"]] = record
     return result
+
+
+#: Prefix of a state key for a finished section whose document was not written.
+_KEPT = "kept:"
+
+
+def _text_of(path: Path) -> str | None:
+    return path.read_text(encoding="utf-8") if path.exists() else None

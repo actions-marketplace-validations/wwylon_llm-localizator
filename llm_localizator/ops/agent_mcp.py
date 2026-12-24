@@ -74,18 +74,15 @@ def request_localization(
     """Spend only in ``on_request`` mode, and only for ``keys``."""
     if (getattr(cfg, "budget_mode", "on_request") or "on_request") != "on_request":
         summary = 'request_localization requires [budget] mode = "on_request"'
-        return OpResult(ok=False, exit_code=1, command="translate", summary=summary, lines=[summary])
+        return OpResult.fail("translate", summary, lines=[summary])
     if not keys:
         summary = "request_localization requires keys"
-        return OpResult(ok=False, exit_code=1, command="translate", summary=summary, lines=[summary])
+        return OpResult.fail("translate", summary, lines=[summary])
     quote = op_estimate_cost(cfg, EstimateCostRequest(locales=locales, keys=keys))
     if not quote.ok:
         return quote
     if not quote.data.get("local") and not quote.data.get("allowed", False):
-        return OpResult(
-            ok=False, exit_code=1, command="translate",
-            summary=quote.summary, lines=quote.lines, data=quote.data,
-        )
+        return OpResult.fail("translate", quote.summary, lines=quote.lines, data=quote.data)
     from .translate_request import translate_request_from
 
     result = op_translate(cfg, translate_request_from(
@@ -105,15 +102,12 @@ def localize_due(
     """Enqueue the due set. Only when mode is ``dynamic``."""
     if (getattr(cfg, "budget_mode", "on_request") or "on_request") != "dynamic":
         summary = 'localize_due requires [budget] mode = "dynamic"'
-        return OpResult(ok=False, exit_code=1, command="translate", summary=summary, lines=[summary])
+        return OpResult.fail("translate", summary, lines=[summary])
     quote = op_estimate_cost(cfg, EstimateCostRequest(locales=locales))
     if not quote.ok:
         return quote
     if not quote.data.get("local") and not quote.data.get("allowed", False):
-        return OpResult(
-            ok=False, exit_code=1, command="translate",
-            summary=quote.summary, lines=quote.lines, data=quote.data,
-        )
+        return OpResult.fail("translate", quote.summary, lines=quote.lines, data=quote.data)
     result = op_translate(cfg, TranslateRequest(locales=locales, submit=True))
     result.data = {**quote.data, **result.data}
     if quote.summary and quote.summary not in result.lines:
@@ -161,11 +155,11 @@ def agent_backlog(
         target = (cfg.root / out_dir).resolve()
         if not is_under_root(target, cfg.root):
             summary = "out_dir must stay inside the project"
-            return OpResult(ok=False, exit_code=1, command="agent-backlog", summary=summary, lines=[summary])
+            return OpResult.fail("agent-backlog", summary, lines=[summary])
         fixed_dir = str(target)
     if split not in (None, "", "locale", "namespace"):
         summary = "split must be locale or namespace"
-        return OpResult(ok=False, exit_code=1, command="agent-backlog", summary=summary, lines=[summary])
+        return OpResult.fail("agent-backlog", summary, lines=[summary])
     return op_agent_backlog(cfg, AgentBacklogRequest(
         locales=locales,
         namespaces=namespaces,

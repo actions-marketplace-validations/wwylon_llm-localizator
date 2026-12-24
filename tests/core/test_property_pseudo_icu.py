@@ -47,6 +47,7 @@ def test_xxxx_keeps_placeholders_tags_and_icu_keywords(plain: str, icu: str) -> 
     assert not re.search(r"[a-wy-zA-WY-Z]", stripped)
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("fmt, template", [("json-flat", "{locale}.json")])
 @settings(max_examples=60, deadline=None)
 @given(data=st.dictionaries(

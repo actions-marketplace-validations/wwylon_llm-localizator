@@ -7,7 +7,7 @@ from __future__ import annotations
 import csv
 import io
 import json
-from xml.sax.saxutils import escape, quoteattr
+from ...core.xmltext import escape, quoteattr
 
 from ...catalog.state import (
     split_operator_key,

@@ -7,6 +7,7 @@ import json
 
 from ..ops.workflow import WorkflowRequest, op_workflow_run
 from ..projects import resolve
+from .output import print_result
 
 __all__ = ["run"]
 
@@ -36,7 +37,5 @@ def run(args: argparse.Namespace) -> int:
     if args.fmt == "json":
         print(json.dumps(result.data, indent=2, default=str))
     else:
-        print(result.summary)
-        for line in result.lines:
-            print(line)
+        return print_result(result)
     return result.exit_code

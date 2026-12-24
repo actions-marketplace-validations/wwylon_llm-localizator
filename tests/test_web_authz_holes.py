@@ -35,6 +35,25 @@ def test_item_locales_are_checked(auth_server, path) -> None:
     assert "not allowed" in payload["results"][0]["error"]
 
 
+def test_the_editors_batch_bodies_approve_and_lock(auth_server) -> None:
+    """The bodies the page sends: the language once, a list of texts (code health step 6)."""
+    port, cfg = auth_server
+    _owner(port)
+    sess = _session(cfg, "tr", "Translator", ["pl"])
+    value = "Dzień dobry"  # saved by a person, so there is a state entry to approve
+    saved = {"locale": "pl", "namespace": "app", "key": "greet", "value": value}
+    assert _request(port, "/api/save", method="POST", body=saved, session=sess)[0] == 200
+    for locked in (True, False):
+        body = {"locale": "pl", "locked": locked, "items": [{"namespace": "app", "key": "greet"}]}
+        status, payload, _ = _request(port, "/api/lock", method="POST", body=body, session=sess)
+        assert status == 200 and payload["results"][0]["ok"] and payload["results"][0]["locked"] is locked, payload
+    seen = {"namespace": "app", "key": "greet", "expectedValue": value}
+    body = {"locale": "pl", "verify": True, "items": [seen, {**seen, "expectedValue": "another text"}]}
+    status, payload, _ = _request(port, "/api/verify", method="POST", body=body, session=sess)
+    assert status == 200 and [r["ok"] for r in payload["results"]] == [True, False], payload
+    assert payload["results"][1]["conflict"]
+
+
 @pytest.mark.parametrize("path,body", [
     ("/api/branches/merge", {}),
     ("/api/branches/delete", {}),

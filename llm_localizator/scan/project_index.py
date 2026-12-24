@@ -1,8 +1,8 @@
 """Per-scan facts from the project's side files (M3, audit D5).
 
 Some hits depend on files that are never scanned: the root ``go.mod`` (is this a CLI or a terminal-UI project?),
-Apple string catalogues and the Xcode project (is this ``Text("…")`` key translated for the file's target?) and
-``Info.plist``. One ``ProjectIndex`` per scan holds them; it lives on the scanner and ``Scanner.reset_tree`` drops it,
+Apple string catalogues and the Xcode project (is this ``Text("…")`` key translated for the file's target?).
+One ``ProjectIndex`` per scan holds them; it lives on the scanner and ``Scanner.reset_tree`` drops it,
 so a long-lived scanner (web server, watch) never keeps the first scan's facts. Each part is read on first use: a
 scan with no Go or Swift file reads nothing.
 """
@@ -42,7 +42,6 @@ class ProjectIndex:
         self._apple_keys: frozenset[str] = frozenset()
         self._apple_sources: dict[str, set[str]] = {}
         self._apple_targets: set[str] = set()
-        self._info_plists: list[Path] = []
 
     # ------------------------------------------------------------ Python desktop GUI
     @property
@@ -104,7 +103,7 @@ class ProjectIndex:
         """The root ``go.mod`` requires a terminal UI framework."""
         return self._read_go()[1]
 
-    # ------------------------------------------------------------ one walk: catalogues, pbxproj, Info.plist
+    # ------------------------------------------------------------ one walk: catalogues, pbxproj
     def _walk(self) -> None:
         if self._walked:
             return
@@ -133,8 +132,6 @@ class ProjectIndex:
                         with open(path, encoding="utf-8", errors="replace") as fh:
                             read_pbxproj(fh.read(), sources, resources)
                         seen_pbx = True
-                    elif name == "Info.plist":
-                        self._info_plists.append(Path(path))
                 except (OSError, ValueError, AttributeError):
                     continue
         self._apple_keys = frozenset(keys)
@@ -158,12 +155,6 @@ class ProjectIndex:
         """Targets that ship a default-table catalogue."""
         self._walk()
         return self._apple_targets
-
-    @property
-    def info_plists(self) -> list[Path]:
-        """Every ``Info.plist`` under the root (same pruned walk)."""
-        self._walk()
-        return self._info_plists
 
 
 def project_index(scanner) -> ProjectIndex:

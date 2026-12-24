@@ -19,7 +19,8 @@ from ..core.languages import SourceLanguage, language_for_suffix, literal_langua
 from .apple_index import SWIFTUI_KEYED, apple_routed
 from .base import HardcodedString, ScanResult, paths_with_suffixes, relative_posix
 from .ecosystems import ui_sink_before
-from .lexers import iter_literals
+from .lexers import iter_literals, iter_tokens
+from .lexers.common import unescape
 from .literal_filters import blank_dev_blocks, clap_doc_comments, is_dev_context, log_lines
 from .project_index import project_index
 from .prose import LabelWordMatcher, dominant_script, grade, is_lone_word, is_prose, is_short_label
@@ -114,12 +115,45 @@ def _php_markup(f: _File) -> None:
 
 def _python_file(f: _File) -> set[tuple[int, str]]:
     """Server sinks from the AST pass; returns the ``(line, text)`` literals the generic pass must skip."""
-    from .py_sinks import dev_strings, server_strings
+    from .py_sinks import dev_strings, routed_strings, server_strings
 
     skip = dev_strings(f.text)
     _emit_python_sinks(server_strings(f.text, gui_project=project_index(f.scanner).py_gui), f.rel, f.result)
+    skip |= routed_strings(f.text)
     skip |= {(h.line, h.text) for h in f.result.hardcoded if h.file == f.rel}  # sink hits: no low duplicate
-    return skip
+    return {(line, _slots(text)) for line, text in skip}
+
+
+#: Terminal colours (``\\x1b[31m``) and other control characters: never part of a text people translate.
+_CONTROL = re.compile("\x1b\\[[0-9;?]*[A-Za-z]|[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+def _printable(text: str) -> str:
+    return _CONTROL.sub("", text)
+
+
+_SLOT = re.compile(r"\{[^{}]*\}")
+
+
+def _slots(text: str) -> str:
+    """``Hello {user.name}`` and ``Hello {…}`` are one f-string: the sink rules and the reader spell its holes differently."""
+    text = " ".join(text.split())
+    if "{" not in text:
+        return text
+    while (short := _SLOT.sub("{…}", text)) != text:
+        text = short
+    return text
+
+
+def _written_after_routed_call(f: _File, start: int) -> bool:
+    """The string at *start* is the first argument of a translate call, on whatever line that call opened."""
+    before = f.text[max(0, start - 120):start]
+    if "(" not in before:
+        return False
+    last = None
+    for last in f.routed.finditer(before):
+        pass
+    return last is not None and not before[last.end():].strip(" \t\r\n@$#rb")
 
 
 def _rust_file(f: _File) -> None:
@@ -197,6 +231,14 @@ _OWN_LOG_PASS = frozenset({"python"})
 _HASH_INTERP = frozenset({"ruby", "elixir"})
 
 
+def _routed_texts(line: str, routed_arg_re) -> frozenset[str]:
+    """The texts on ``line`` handed to a translation call, in every spelling a literal can have here."""
+    raws = [m.group(2) if m.group(2) is not None else m.group(4) for m in routed_arg_re.finditer(line)]
+    raws += [m.group(2) for m in _ROUTED_SUFFIX.finditer(line)]
+    raws += [m.group(3) for m in _ROUTED_PLURAL.finditer(line)]
+    return frozenset(s for raw in raws for s in (raw, unescape(raw), _UNESCAPE.sub(r"\1", raw)))
+
+
 def scan_literal_lines(scanner, lang: SourceLanguage, rel: str, lines: list[str], result: ScanResult) -> None:
     """The literal pass over ``lines`` as language ``lang`` (also used for code views cut out of templates)."""
     routed_call, routed_arg_re = _routed_for(scanner)
@@ -216,38 +258,38 @@ def scan_literal_lines(scanner, lang: SourceLanguage, rel: str, lines: list[str]
         skip = file_hook(f) or set()
     sink_hook, route_hook = _SINK_HOOKS.get(lang.id), _ROUTE_HOOKS.get(lang.id)
     strings_file = _STRINGS_FILE.fullmatch(Path(rel).stem.lower().replace("-", "_")) is not None
-    for lineno, literal in iter_literals(f.text, lang):
-        if skip and (lineno, " ".join(literal.split())) in skip:
+    looked_at, routed_here = -1, frozenset()
+    for lineno, literal, start, written in iter_tokens(f.text, lang):
+        if skip and (lineno, _slots(literal)) in skip:
             continue
         line = lines[lineno - 1] if 0 < lineno <= len(lines) else ""
-        # Only the literal handed to t(...) is routed; others on the line still count.
-        routed_here = {
-            _UNESCAPE.sub(r"\1", m.group(2) if m.group(2) is not None else m.group(4))
-            for m in routed_arg_re.finditer(line)
-        } | {_UNESCAPE.sub(r"\1", m.group(2)) for m in _ROUTED_SUFFIX.finditer(line)} | {
-            _UNESCAPE.sub(r"\1", m.group(3)) for m in _ROUTED_PLURAL.finditer(line)}
+        # What a search in the line can find: escapes and long strings are spelled differently there.
+        shown = literal if literal in line else written or literal
+        literal = _printable(literal)
+        if lineno != looked_at:  # once per line, not once per text on it
+            looked_at, routed_here = lineno, _routed_texts(line, routed_arg_re)
         if literal in routed_here:
+            continue  # only the literal handed to t(...) is routed; others on the line still count
+        if start >= 0 and _written_after_routed_call(f, start):
             continue
         if not own_log and (_LOG_START.match(line) or lineno in logged):
             continue  # ``logger.info("…")``: developer text (Python is judged by its own AST pass)
         if lang.id in _HASH_INTERP and literal.count("#{") > literal.count("}"):
             continue  # cut inside an interpolation with nested quotes: ``"#{x ? "a" : "b"}"``, not a message
-        if is_dev_context(line, literal):
+        if is_dev_context(line, shown):
             continue  # enum raw value, identifier constant, ``comment:`` argument
         if "</" in literal and len(literal) > 30 and not _only_inline_tags(literal) and hasattr(scanner, "_delegate"):
             _scan_embedded_markup(scanner, lang.id, rel, literal, lineno, result, lines)
             continue  # a page held in a string (Go raw-string templates, Java text blocks): judge it as markup
-        if (lineno, literal) in members:
-            result.hardcoded.append(HardcodedString(
-                literal, rel, lineno, reason=members[(lineno, literal)], confidence="medium",
-            ))
+        if (member := members.get((lineno, literal)) or members.get((lineno, shown))) is not None:
+            result.hardcoded.append(HardcodedString(literal, rel, lineno, reason=member, confidence="medium"))
             continue
-        sink = ui_sink_before(lang.id, line, literal)
+        sink = ui_sink_before(lang.id, line, shown)
         if sink is None and line.lstrip()[:1] in ('"', "'", "`"):
             # A call split over lines: ``Text(`` on one line, ``'Close',`` on the next.
             previous = _previous_code_line(lines, lineno - 1)
             if previous.endswith("("):
-                sink = ui_sink_before(lang.id, previous + " " + line.lstrip(), literal)
+                sink = ui_sink_before(lang.id, previous + " " + line.lstrip(), shown)
         if sink_hook is not None:
             sink = sink_hook(f, line, literal, sink, lineno)
         if sink is None and strings_file and not line.lstrip().startswith(("import ", "package ", "#include", "using ")):

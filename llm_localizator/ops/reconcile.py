@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import Counter
 
 from ..catalog import StateStore, catalog_for
+from ..catalog.mutation_lock import lock_when
 from ..projects import ProjectConfig
 from .adopt import stamp_gaps
 from .catalogue_gaps import CatalogueGap, edited_outside, iter_catalogue_gaps
@@ -27,6 +28,11 @@ def _classify(gap: CatalogueGap, entry: dict | None) -> str:
 
 def op_reconcile(cfg: ProjectConfig, req: AdoptRequest) -> OpResult:
     """Record translations written outside the engine. Never rewrites catalogue files."""
+    with lock_when(cfg, not req.dry_run):
+        return _reconcile(cfg, req)
+
+
+def _reconcile(cfg: ProjectConfig, req: AdoptRequest) -> OpResult:
     catalog = catalog_for(cfg)
     state = StateStore(cfg.state_dir) if cfg.state_dir else None
     locales = req.locales if req.locales is not None else cfg.active_targets()

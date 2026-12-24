@@ -55,7 +55,7 @@ def _voice_or_prompt_table(doc, key: str):
 def _term_count(path) -> int:
     try:
         return len(effective_glossary_for(path).get("terms") or {})
-    except Exception:  # unreadable glossary: show zero rather than fail the page
+    except Exception:  # unreadable glossary: show zero rather than fail the page  # noqa: BLE001
         return 0
 
 
@@ -72,7 +72,7 @@ def _attachable(cfg: ProjectConfig) -> list[dict[str, Any]]:
             if own is not None and entry.config_path.resolve() == own:
                 continue
             other = load_config(entry.config_path)
-        except Exception:
+        except Exception:  # noqa: BLE001
             continue
         if other.glossary_path is None or not other.glossary_path.exists():
             continue

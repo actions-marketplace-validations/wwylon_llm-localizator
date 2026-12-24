@@ -36,7 +36,11 @@
     return node;
   }
 
-  function project() {
+  var page = LLMApi.onPage();
+  /** The project whose settings are on the screen (code health D7). */
+  function project() { return page.project(); }
+
+  function selectedProject() {
     var select = document.getElementById("project-select");
     return select && select.value ? select.value : "";
   }
@@ -1266,11 +1270,9 @@
   }
 
   function load() {
-    var query = project() ? ("?project=" + encodeURIComponent(project())) : "";
-    var get = (window.LLMApi && LLMApi.apiGet)
-      ? LLMApi.apiGet("/api/settings", project() ? { project: project() } : {})
-      : fetch("/api/settings" + query).then(function (r) { return r.json(); });
-    return get.then(function (data) { paint(data); markClean(); });
+    var name = selectedProject();
+    return page.load(name, LLMApi.apiGet("/api/settings", name ? { project: name } : {}))
+      .then(function (data) { paint(data); markClean(); });
   }
 
   bindTabs();
@@ -1290,10 +1292,7 @@
     projSel.addEventListener("change", function () {
       if (state === null) return;
       if (!confirmLeaveIfDirty()) {
-        // Revert select to previous project when possible.
-        try {
-          if (state && state.project) projSel.value = state.project;
-        } catch (err) { /* ignore */ }
+        projSel.value = project();
         return;
       }
       load();

@@ -49,9 +49,14 @@ def translation_body(unit: ContentUnit, text: str, *, provider: str, model: str)
     }
 
 
-def complete_unit(provider, unit: ContentUnit, target_locale: str, *, model: str, domain: str) -> str:
+def complete_unit(
+    provider, unit: ContentUnit, target_locale: str, *, model: str, domain: str, project=None,
+) -> str:
+    """Translate one unit. With ``project`` the call is counted, also when its answer is refused below."""
+    from ..providers import complete_for
+
     prompt = content_prompt(unit, target_locale, domain=domain)
-    text = provider.complete(CompletionRequest(
+    text = complete_for(project, provider, target_locale, CompletionRequest(
         prompt=prompt,
         model=model,
         source_texts=[unit.source_text],

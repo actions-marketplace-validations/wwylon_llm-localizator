@@ -1,70 +1,29 @@
 from __future__ import annotations
 
 
-import base64
-import functools
-import hashlib
 import json
 import logging
 import os
 import re
 import secrets
-import subprocess
 import sys
 import threading
-import time
-import urllib.request
 import webbrowser
-from collections import OrderedDict
-from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 from ..ops.permissions import ROLE_TRANSLATOR
-from ..catalog import (
-    Catalog, HistoryStore, ScoreStore, StateStore, build_catalog,
-    make_entry, needs_translation,
-)
-from ..catalog.history import make_history_event
-from ..catalog.export_formats import format_export_report, render_export
-from ..catalog.import_formats import import_documents
-from ..catalog.io import atomic_write_text
-from ..catalog.mutation_lock import project_mutation_lock
 from ..catalog.roundtrip import LossyWriteError
-from ..projects.collections import (
-    get_collection,
-    list_collection_files,
-    read_collection_file,
-    safe_collection_path,
-    visible_collections,
-)
-from ..render import preview
-from ..catalog.state import is_verified, now_iso
-from ..core.standards import get_standard
-from ..core.validate import validate_translation, validate_translation_detailed
-from ..pipeline.validate import run_validation
-from ..pipeline.recording import record_candidate
-from ..core.quality import score_translation
-from ..projects import ContextNotes, ProjectConfig, load_config, load_glossary, load_registry
-from ..projects.context import write_context_entry
-from ..projects.paths import is_under_root
-from ..projects.screenshots import resolve_screenshot_path
-from ..ops import build_commands_manifest, dispatch_op, is_streamable
-from ..cli.main import build_parser
+from ..pipeline.validate import run_validation as run_validation
+from ..projects import ProjectConfig, load_config, load_registry
 from .. import __version__
-from ..doctor import package_info, ui_digest
-from .config_write import write_config_atomically
-from .assets import WEB_FEATURES, static_cache_control, ui_source
+from ..doctor import ui_digest
+from .assets import static_cache_control, ui_source
 from .responses import ResponseMixin
-from .shell import render_shell, route_for_path, token_snippet
+from .shell import render_shell, route_for_path
 from .index import (
-    FULL_FINDINGS_THRESHOLD,
-    MAX_PAGE_LIMIT,
-    PAGE_SIZE_ALL_THRESHOLD,
-    MessageIndex,
-    clamp_limit,
-    hydrate_rows,
-    index_cache_key,
+    FULL_FINDINGS_THRESHOLD as FULL_FINDINGS_THRESHOLD,
+    MessageIndex as MessageIndex,
 )
 
 __all__ = [
@@ -81,75 +40,52 @@ from .handlers_auth import AuthRoutesMixin
 from .handlers_post import PostRoutesMixin
 from .handlers_live import LiveRoutesMixin
 from .server_logic import (
-    _MODELS_CACHE,
     ProjectAccessError,
     ProjectLoadError,
     DEFAULT_PORT,
     DEFAULT_MARKETING_PORT,
     _MARKETING_STATIC,
-    _WRITE_LOCK,
     _STATES_LOCK,
-    _SAFE_COMPONENT,
-    _SAFE_NAMESPACE,
     ScopeError,
-    _validate_scope,
-    _session_author,
     _host_allowed,
-    _safe_filename,
     SECURITY_HEADERS,
     max_body_bytes,
     _origin_allowed,
     _same_origin,
     _install_session_token,
-    rotate_web_token,
-    _SCREEN_ID,
-    _PNG_MAGIC,
-    _JPEG_MAGIC,
-    _cors_origin,
-    _OVERLAY_DIR,
+    rotate_web_token as rotate_web_token,
     _SHELL_STATIC_DIR,
     _SHELL_STATIC,
     AppState,
     build_state,
     invalidate_caches,
     refresh_sidecars_from_disk,
-    _OPS_REFRESH_SIDECARS,
-    _OPS_BUST_CATALOG,
-    _coverage_bucket,
+    _coverage_bucket as _coverage_bucket,
     patch_caches_after_save,
     invalidate_caches_after_save,
-    _commands_manifest,
-    _INDEX_CACHE_CAP,
-    _FINDINGS_CACHE_CAP,
-    _message_index,
-    _source_total,
+    _commands_manifest as _commands_manifest,
+    _INDEX_CACHE_CAP as _INDEX_CACHE_CAP,
+    _message_index as _message_index,
+    _source_total as _source_total,
     _load_primary_state,
     _registered_project_names,
-    _tq_on_path,
     overview_lite,
-    _overview_from_index,
-    _warm_full_index,
-    _dashboard_extras,
     overview_stats,
     overview,
     findings,
-    _findings_payload,
-    _parse_finding_keys,
     messages,
     message_row,
     save,
     revert_key,
     validate_key,
-    set_locked,
     history_for_key,
     verify_key,
     mark_example,
     save_context,
     set_translate_enabled,
-    add_locale,
+    add_locale as add_locale,
     _CLIENT_GONE,
-    _export_keys,
-    posted_translation,
+    posted_translation as posted_translation,
 )
 
 
@@ -394,7 +330,7 @@ class _Handler(OpsRoutesMixin, ResponseMixin, GetRoutesMixin, AuthRoutesMixin, P
         cfg = None
         try:
             cfg = self._state(self.default_project, check_access=False).cfg
-        except Exception:
+        except Exception:  # noqa: BLE001
             _LOG.debug("default project config unavailable for %s", self.path, exc_info=True)
             cfg = None
         web_timing.reset(
@@ -539,7 +475,7 @@ class _Handler(OpsRoutesMixin, ResponseMixin, GetRoutesMixin, AuthRoutesMixin, P
         except ProjectLoadError as exc:
             self._send({"ok": False, "error": str(exc), "hint": exc.hint,
                         "project": exc.project}, 409)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             _LOG.exception("GET %s failed", self.path)
             self._send({"error": f"{type(exc).__name__}: {exc}"}, 500)
 
@@ -742,7 +678,7 @@ class _Handler(OpsRoutesMixin, ResponseMixin, GetRoutesMixin, AuthRoutesMixin, P
             else:
                 _LOG.exception("POST %s failed", self.path)
                 self._send({"error": f"KeyError: {exc}"}, 500)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             _LOG.exception("POST %s failed", self.path)
             self._send({"error": f"{type(exc).__name__}: {exc}"}, 500)
 

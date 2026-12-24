@@ -47,19 +47,18 @@ def op_set(
 ) -> OpResult:
     command = "set"
     if by not in SET_BY:
-        return OpResult(ok=False, exit_code=2, command=command,
-                        summary=f"--by must be one of {', '.join(SET_BY)}")
+        return OpResult.fail(command, f"--by must be one of {', '.join(SET_BY)}", exit_code=2)
     if locale == cfg.source_locale:
-        return OpResult(ok=False, exit_code=2, command=command,
-                        summary="set writes translations; edit the source catalogue directly")
+        return OpResult.fail(
+            command, "set writes translations; edit the source catalogue directly",
+            exit_code=2,
+        )
     if locale not in set(cfg.targets) | set(getattr(cfg, "frozen", []) or []):
-        return OpResult(ok=False, exit_code=2, command=command,
-                        summary=f"{locale} is not a target locale of {cfg.name}")
+        return OpResult.fail(command, f"{locale} is not a target locale of {cfg.name}", exit_code=2)
     catalog = catalog_for(cfg)
     found = _split_key(cfg, catalog, key)
     if found is None:
-        return OpResult(ok=False, exit_code=2, command=command,
-                        summary=f"key {key!r} is not in the {cfg.source_locale} catalogue")
+        return OpResult.fail(command, f"key {key!r} is not in the {cfg.source_locale} catalogue", exit_code=2)
     ns, bare = found
     source = catalog.load(cfg.source_locale, ns)
     glossary = load_glossary(cfg.glossary_path)
@@ -70,10 +69,11 @@ def op_set(
         lines.append(f"normalized: {', '.join(applied)}")
     if checked is None:
         if not force:
-            return OpResult(ok=False, exit_code=1, command=command,
-                            summary=f"rejected by the candidate gate: {reason}",
-                            lines=lines + ["pass --force to write it anyway (it stays flagged in validate)"],
-                            data={"reason": reason})
+            return OpResult.fail(
+                command, f"rejected by the candidate gate: {reason}",
+                lines=lines + ["pass --force to write it anyway (it stays flagged in validate)"],
+                data={"reason": reason},
+            )
         checked = text.strip()
         lines.append(f"written despite the gate (--force): {reason}")
     with project_mutation_lock(cfg):
@@ -102,9 +102,10 @@ def _write(
     if not force and (is_locked(entry) or (by == "agent" and is_protected(entry))):
         # An agent used to replace a person's text without a word (code health O5).
         why = "locked" if is_locked(entry) else "written or approved by a person"
-        return OpResult(ok=False, exit_code=1, command=command,
-                        summary=f"{locale} {key} is {why}; pass --force to replace it", lines=lines,
-                        data={"reason": "protected", "key": key, "locale": locale})
+        return OpResult.fail(
+            command, f"{locale} {key} is {why}; pass --force to replace it",
+            lines=lines, data={"reason": "protected", "key": key, "locale": locale},
+        )
     quality = score_translation(source[bare], checked, locale, glossary)
     with project_mutation_lock(cfg):
         if not confirm:

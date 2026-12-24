@@ -6,6 +6,7 @@ import tomlkit
 
 from ..catalog.base import Catalog
 from ..catalog.io import atomic_write_text
+from ..catalog.mutation_lock import project_mutation_lock
 from ..projects.config import ProjectConfig
 
 __all__ = ["remove_locale"]
@@ -13,6 +14,11 @@ __all__ = ["remove_locale"]
 
 def remove_locale(cfg: ProjectConfig, locale: str) -> dict:
     """Drop ``locale`` from targets and related maps. Does not delete catalogue files."""
+    with project_mutation_lock(cfg):
+        return _remove_locale(cfg, locale)
+
+
+def _remove_locale(cfg: ProjectConfig, locale: str) -> dict:
     if locale not in cfg.targets:
         return {"ok": False, "error": f"{locale!r} is not a target locale"}
     try:

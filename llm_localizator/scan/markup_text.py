@@ -21,6 +21,7 @@ _OWN_LINE_CODE = re.compile(r"[<>{}=;`]|=>|^\W*['\"]|[,]$|^(?:return|const|let|v
 _WRAPPED_PROSE = re.compile(r"^[A-Z][^;]*\w; [a-z][^;]*[.!?]$")
 _SINGLE_WORD = LabelWordMatcher(2, 25)
 _ROUTED_LINE = ROUTED_LINE
+_QUOTED = re.compile(r'''"([^"]+)"''')
 _BLOCK = re.compile(r"<(script|style|pre|code|svg)\b[^>]*>.*?</\1\s*>", re.S | re.I)
 
 
@@ -66,7 +67,13 @@ def markup_text_pass(
         conf = grade(s, "none", label=(_CAP_LABEL.match,))
         if conf is None:
             continue
-        _add(result, seen, " ".join(s.split()), rel, lineno, conf, "markup text on its own line")
+        whole = " ".join(s.split())
+        quoted = {q for q in _QUOTED.findall(whole)}
+        if quoted:   # ``you see "Disconnected" messages``: the quoted word is a part of this sentence, not a string
+            result.hardcoded[first_hit:] = [
+                h for h in result.hardcoded[first_hit:] if not (h.file == rel and h.line == lineno and h.text in quoted)
+            ]
+        _add(result, seen, whole, rel, lineno, conf, "markup text on its own line", whole=bool(quoted))
 
 
 #: Tags whose one-word text is a label. ``<div>Bridge</div>`` stays silent (brand risk).

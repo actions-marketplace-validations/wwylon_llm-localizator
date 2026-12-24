@@ -67,7 +67,7 @@ def package_info() -> dict[str, str]:
             info["installMode"] = "editable"
         else:
             info["installMode"] = "site-packages"
-    except Exception:
+    except Exception:  # noqa: BLE001
         info["installMode"] = "unknown"
     return info
 
@@ -113,7 +113,7 @@ def _ping_ollama(url: str) -> Check:
         data = _fetch_json(f"{url.rstrip('/')}/api/tags", 3)
         models = [m.get("name", "") for m in data.get("models", [])]
         return Check("ollama", "ok", f"{len(models)} model(s) at {url}")
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         return Check("ollama", "warn", f"not reachable at {url}: {exc}")
 
 
@@ -145,7 +145,7 @@ def _check_web(port: int, expected_digest: str, expected_version: str) -> Check:
         return Check("web", "warn", f"server on :{port} returned HTTP {exc.code}")
     except urllib.error.URLError:
         return Check("web", "ok", f"no server on :{port}")
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         return Check("web", "warn", f"could not probe :{port}: {exc}")
 
 
@@ -156,7 +156,7 @@ def _pid_listening_on(port: int) -> int | None:
 
     try:
         out = subprocess.check_output(["netstat", "-ano"], text=True, errors="replace")
-    except Exception:
+    except Exception:  # noqa: BLE001
         return None
     for line in out.splitlines():
         if f":{port}" not in line or "LISTENING" not in line.upper():
@@ -262,7 +262,7 @@ def _catalog_checks(cfg, ctx: dict) -> list[Check]:
         catalog = catalog_for(cfg)
         namespaces = cfg.namespaces_for(catalog)
         keys = sum(len(catalog.load(cfg.source_locale, ns)) for ns in namespaces)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         return [Check("catalog", "fail", str(exc))]
     out = [Check("catalog", "ok", f"{len(namespaces)} namespace(s), {keys} source key(s)")]
     if keys == 0:
@@ -362,7 +362,7 @@ def _state_checks(cfg, ctx: dict) -> list[Check]:
         from .catalog import StateStore
 
         changed = StateStore(state_root).integrity_issues() if state_root.is_dir() else []
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         changed = []
         out.append(Check("state-integrity", "warn", f"could not check state: {exc}"))
     if changed:

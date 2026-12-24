@@ -26,11 +26,12 @@ import ast
 import builtins
 import functools
 import re
+import warnings
 from dataclasses import dataclass
 
 from .dynamic_origin import COPY_FIELDS
 
-__all__ = ["ServerString", "server_strings", "dev_strings"]
+__all__ = ["ServerString", "server_strings", "dev_strings", "routed_strings"]
 
 #: ``ValidationError`` (Django, DRF, marshmallow): its message is shown next to the form field (B15).
 _EXC_NAMES = frozenset({"HTTPException", "abort", "HTTPError", "BadRequest", "NotFound", "Forbidden", "ValidationError"})
@@ -147,7 +148,9 @@ def _parse(source: str) -> ast.Module | None:
     """One parse per module: ``dev_strings`` and ``server_strings`` both read the same file (M4). Neither changes the
     tree, so sharing it is safe."""
     try:
-        return ast.parse(source)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")  # "invalid escape sequence" is about the scanned file, not about the scan
+            return ast.parse(source)
     except (SyntaxError, ValueError):
         return None
 
@@ -499,6 +502,36 @@ def _is_language_catalogue(node: ast.Dict) -> bool:
         return False
     keys = [_text(k) if k is not None else None for k in node.keys]
     return all(k and _LANGUAGE_KEY.fullmatch(k) for k in keys)
+
+
+#: Translate calls of Python code; the project's own ones come from ``[scan] t_functions``.
+_ROUTED_NAMES = frozenset({
+    "_", "__", "_l", "_n", "_p", "gettext", "ngettext", "pgettext", "npgettext", "ugettext", "gettext_lazy",
+    "ngettext_lazy", "pgettext_lazy", "gettext_noop", "lazy_gettext", "ugettext_lazy", "tr", "trans", "translate", "t", "T", "L",
+})
+
+
+def routed_strings(source: str) -> set[tuple[int, str]]:
+    """``(line, text)`` of the texts handed to a translate call, on whatever line they stand."""
+    from .usage_calls import EXTRA_ROUTED
+
+    tree = _parse(source)
+    if tree is None:
+        return set()
+    extra = EXTRA_ROUTED.get()
+    out: set[tuple[int, str]] = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        name = _callee(node)
+        if name not in _ROUTED_NAMES and name not in extra:
+            continue
+        plural = name.lstrip("_").startswith(("n", "np"))
+        for arg in node.args[:3 if plural else 2 if "p" in name[:2] else 1]:
+            text = _text(arg) if isinstance(arg, (ast.Constant, ast.JoinedStr)) else None
+            if text:
+                out.add((arg.lineno, " ".join(text.split())))
+    return out
 
 
 def dev_strings(source: str) -> set[tuple[int, str]]:

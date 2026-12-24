@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from ..core.provider_kinds import CLOUD_KINDS
 from .budget import BudgetStore
 from .pricing import (
     CLOUD_DEFAULT_MODEL,
@@ -17,8 +18,6 @@ from .pricing import (
     PricingError,
     price_sources,
 )
-
-CLOUD_KINDS = frozenset({"anthropic", "deepl", "openai", "deepseek", "openai_compat"})
 
 #: The default address; for a cloud kind it means "not set".
 _OLLAMA_DEFAULTS = frozenset({"http://localhost:11434", "http://127.0.0.1:11434"})

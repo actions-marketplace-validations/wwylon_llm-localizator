@@ -92,7 +92,7 @@ def test_rescore_skips_request_place_unless_keys_are_named(tmp_path):
 
 
 def test_improve_skips_request_place(tmp_path):
-    from llm_localizator.catalog import HistoryStore, ScoreStore, StateStore, build_catalog
+    from llm_localizator.catalog import ScoreStore, StateStore, build_catalog
     from llm_localizator.pipeline.improve import collect_improve_keys
 
     cfg = _request_cfg(tmp_path)

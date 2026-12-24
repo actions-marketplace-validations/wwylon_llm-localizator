@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from ..catalog.io import read_snapshot
 from ..catalog.provenance import provider_of
 from ..catalog.state import (
     awaiting_approval, is_verified, matches_status_filter, state_key, translation_status,
@@ -87,6 +88,8 @@ class MessageIndex:
     locales: tuple[str, ...]
     namespace_scope: str
     rows: list[IndexRow] = field(default_factory=list)
+    #: Date and size of the files the rows were read from (``index_cache``).
+    stamps: dict = field(default_factory=dict)
 
     @classmethod
     def build_row(
@@ -173,13 +176,14 @@ class MessageIndex:
         for ns in ns_list:
             source = st.catalog.load(st.cfg.source_locale, ns)
             targets = {loc: st.catalog.load(loc, ns) for loc in locales}
-            for key in source:
-                row = cls.build_row(
-                    st, locales, ns, key, scores=scores, _source=source,
-                    _targets=targets,
-                )
-                if row is not None:
-                    index.rows.append(row)
+            with read_snapshot():  # one freshness check per state file, not three per text
+                for key in source:
+                    row = cls.build_row(
+                        st, locales, ns, key, scores=scores, _source=source,
+                        _targets=targets,
+                    )
+                    if row is not None:
+                        index.rows.append(row)
         return index
 
     def patch_row(

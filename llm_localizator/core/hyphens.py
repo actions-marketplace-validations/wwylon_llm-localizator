@@ -42,7 +42,7 @@ def _dict_for(locale: str):
         lang = locale.replace("-", "_").split("_")[0]
         try:
             _dicts[locale] = _pyphen_mod.Pyphen(lang=lang)
-        except Exception:
+        except Exception:  # noqa: BLE001
             _dicts[locale] = None
     return _dicts[locale]
 

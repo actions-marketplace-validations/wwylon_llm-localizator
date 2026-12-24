@@ -50,6 +50,7 @@ def translate_request_from(
         dry_run=flag("dry_run"),
         multi_sample=int(multi) if multi not in (None, "") else None,
         manifest=params.get("manifest") or None,
+        preview=str(params.get("preview") or "").strip() or None,
         submit=flag("submit") if submit is None else submit,
         keys=_key_list(params.get("keys")),
         pre_translate=flag("pre_translate"),

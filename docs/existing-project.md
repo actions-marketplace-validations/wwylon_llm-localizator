@@ -28,7 +28,8 @@ Nothing is overwritten unless you pass `--force` or name the keys with `--keys`.
    ```bash
    llm-localizator adopt myapp --locales pl
    ```
-   `adopt` writes state, scores and history only. It never rewrites catalogue files.
+   `adopt` writes state, scores and history only. It never rewrites catalogue files. Texts equal to the source are
+   skipped, and so are frozen languages unless you name them.
    Values are stamped `provider=agent` (ADR-19); pass `--provider human` if people wrote them.
 3. **Translate only the real gaps.**
    ```bash

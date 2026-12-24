@@ -44,11 +44,9 @@
     }
     if (!window.confirm(msg)) return;
     button.disabled = true;
-    Promise.all(batch.keys.map(function (k) {
-      return LLMApi.apiPost("/api/verify", {
-        project: project(), locale: batch.locale, namespace: k.namespace, key: k.key, verify: true,
-      });
-    })).then(load, load);
+    LLMApi.apiPostItems("/api/verify", { project: project(), locale: batch.locale, verify: true },
+      batch.keys.map(function (k) { return { namespace: k.namespace, key: k.key, expectedValue: k.value }; })
+    ).then(load, load);
   }
 
   function rejectBatch(batch, button) {

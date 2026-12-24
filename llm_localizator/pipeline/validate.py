@@ -68,7 +68,6 @@ from ..catalog import Catalog, StateStore, is_structurally_stale, needs_translat
 if TYPE_CHECKING:
     from ..projects.context import GlossaryCache
 from ..catalog.state import state_key
-from ..catalog.tm import TranslationMemory
 from ..core.dnt_spans import check_dnt_spans
 from ..core.quality import check_number_format
 from ..core.validate import (
@@ -486,10 +485,20 @@ def _check_key(ck: _KeyChecks, standard, ns: str, key: str, src, locale: str, ta
                 continue  # already reported via validate_translation
             if failure.id == "V13":
                 continue  # already reported above, from the same glossary check
+            if failure.id == "V55":
+                continue  # reported below for every run
             report.findings.append(Finding(
                 failure.id, SEVERITY_WARNING, locale, ns, key,
                 failure.message, path,
             ))
+
+    # V55 is not advisory either: with an ICU library the reader sees "{name}".
+    if standard.id == "icu" and isinstance(translated, str) and isinstance(src, str):
+        from ..core.validate import check_icu_apostrophe
+
+        swallowed = check_icu_apostrophe(src, translated)
+        if swallowed:
+            report.findings.append(Finding("V55", SEVERITY_WARNING, locale, ns, key, swallowed, path))
 
     # V54 runs without the advisory flags: it is already limited to [text_types] marketing / docs (ADR-191).
     text_type = cfg.text_type_for(ns) if hasattr(cfg, "text_type_for") else None

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import functools
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -10,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 from ..catalog import FlagStore
 from .checkpoint import accept_allowed
 from ..catalog.review_queue import STATUS_BLOCKED, open_review_queue
+from ..catalog.state import needs_translation
 from ..core.hyphens import apply_soft_hyphens
 from ..core.icu import needs_icu_decomposition
 from ..core.quality import with_consistency
@@ -19,7 +21,6 @@ from ..reporting import report_metric, report_progress
 from .write_policy import hold_as_draft, hold_reason
 from ._shared import WorkItem, _item_context, _item_glossary
 from .ensemble import CandidateRecord, needs_secondary_pass, pick_better
-from .translate_icu import _bill_cloud  # noqa: F401 (re-exported for tests)
 from .translate_icu import _translate_icu_whole
 from .frame_samples import has_icu_choice
 from .translate_items import (
@@ -119,8 +120,11 @@ def _try_glossary_answer(st: _Run, lc: _Loc, item) -> bool:
         return True
     prev = st.catalog.load(locale, item.namespace).get(item.key)
     st.done += 1
-    if prev == answer and not st.force:
-        return True
+    if prev == answer and not st.force and not needs_translation(
+        item.source, st.state.entry(locale, item.namespace, item.key), False,
+        **st.notes.stale_args(item.namespace, item.key),
+    ):
+        return True  # right and up to date; a stale key is recorded below, or it would stay stale for ever
     record_candidate(
         state=st.state, scores=st.scores, history=st.history,
         locale=locale, namespace=item.namespace, key=item.key,
@@ -264,8 +268,10 @@ def _split_blocked(st: _Run, lc: _Loc, llm_items, payloads):
 
 
 def _dual_candidate(st: _Run, lc: _Loc, idx: int, item, translated, quality,
-                    item_glossary, max_chars, payloads):
+                    item_glossary, max_chars, payloads, written_by: str):
     """Optionally generate a secondary-model candidate; return the winner.
+
+    ``written_by`` is the model that wrote ``translated``: the secondary one after a rescue, which is not asked again.
 
     Returns ``(translated, quality, used_model, candidates_payload)``."""
     cfg = st.cfg
@@ -279,14 +285,14 @@ def _dual_candidate(st: _Run, lc: _Loc, idx: int, item, translated, quality,
     glossary_block = lc.glossary_block
     score_llm = lc.score_llm
     cloud_kind = lc.cloud_kind
-    used_model = model
+    used_model = written_by
     candidates_payload: list[dict] | None = None
     role = cfg.role_for(locale)
     if not cloud_kind and needs_secondary_pass(
         cfg, locale,
         source=item.source, translated=translated,
         quality=quality, role=role,
-    ):
+    ) and role.secondary != written_by:
         secondary_model = role.secondary
         assert secondary_model  # guarded by needs_secondary_pass
         report(
@@ -349,7 +355,7 @@ def _dual_candidate(st: _Run, lc: _Loc, idx: int, item, translated, quality,
                 )
         primary_rec = CandidateRecord(
             text=translated,
-            model=model,
+            model=written_by,
             score=quality.score,
             provider=cfg.provider_kind_for(locale),
             signals=list(quality.signals),
@@ -366,353 +372,318 @@ def _dual_candidate(st: _Run, lc: _Loc, idx: int, item, translated, quality,
     return translated, quality, used_model, candidates_payload
 
 
-def _process_translation(st: _Run, lc: _Loc, idx: int, item, translated, llm_items, payloads) -> bool:
-    """Validate, score, and record one generated translation; True means abort the run."""
-    cfg = st.cfg
-    catalog = st.catalog
-    state = st.state
-    history = st.history
-    scores = st.scores
-    tm = st.tm
-    notes = st.notes
-    result = st.result
-    report = st.report
-    force = st.force
-    only_keys = st.only_keys
-    trigger = st.trigger
-    pre_translate = st.pre_translate
-    defer_scoring = st.defer_scoring
-    n_samples = st.n_samples
-    work = st.work
-    pending = st.pending
-    pending_history = st.pending_history
-    flag_store = st.flag_store
-    flags_opened = st.flags_opened
-    phase_a_written = st.phase_a_written
-    max_consec = st.max_consec
-    locale = lc.locale
-    model = lc.model
-    loc_provider = lc.loc_provider
-    language = lc.language
-    register = lc.register
-    glossary_block = lc.glossary_block
-    score_llm = lc.score_llm
-    cloud_kind = lc.cloud_kind
-    st.done += 1
-    report_progress(st.done, len(work), f"{item.namespace}.{item.key} -> {item.locale}")
-    report_metric(done=st.done, total=len(work))
+@dataclass
+class _Job:
+    """One text on its way through get, check, choose and save."""
+    item: Any
+    payload: Any
+    glossary: Any
+    max_chars: int | None
+    secondary: str | None  # the model to ask when the first one fails; None: there is no other
+    written_by: str  # the model whose text this is, for the state, the history and the memory
 
-    item_glossary = _item_glossary(cfg, notes, item)
+    @property
+    def name(self) -> str:
+        return f"{self.item.namespace}.{self.item.key}"
 
-    secondary = None if cloud_kind else cfg.secondary_model_for(locale)
-    if secondary == model:
-        secondary = None
+    @property
+    def slot(self) -> str:
+        return f"{self.item.locale}/{self.name}"
 
-    def _escalate(why: str) -> tuple[str | None, str | None]:
-        """Whole-message retry with the locale's secondary model (ADR-21)."""
-        if not secondary:
-            return None, why
-        report(f"    ESCALATE: {item.namespace}.{item.key}/{locale} -> {secondary} -- {why}")
-        if icu_choice:
-            # Plural/select: the secondary gets the ICU whole-message prompt (ADR-124).
-            out, why2, _dead = _translate_icu_whole(
-                loc_provider, payloads[idx], language, locale, secondary, cfg,
-                glossary_block, register, report, glossary=item_glossary, rejection=why,
-            )
-        else:
-            out, why2 = _retry_rejected(
-                loc_provider, payloads[idx], why, language, locale, secondary, cfg,
-                glossary_block, register, report, glossary=item_glossary,
-            )
-        if out is not None:
-            result.escalated.append(f"{locale}/{item.namespace}.{item.key}")
-        return out, why2
 
-    icu_choice = uses_icu(getattr(cfg, "catalog_standard", None)) and has_icu_choice(item.source)
-    if translated is None and payloads[idx].icu_failure is not None:
-        # The ICU route already tried the whole message and then fragments on the
-        # primary model (ADR-124); only the secondary model is left. A final failure
-        # is flagged icu_failed, not counted as a provider error, and does not
-        # count toward the consecutive-reject breaker.
-        translated, reason = _escalate(payloads[idx].icu_failure)
-        if translated is None:
-            report(f"    SKIP (icu_failed): {item.namespace}.{item.key}/{locale} -- {reason}")
-            result.icu_failed.append(f"{locale}/{item.namespace}.{item.key}")
-            _append_flag(
-                flag_store, locale, item.namespace, item.key, ICU_FAILED,
-                opened=flags_opened,
-            )
-            return False
-    elif translated is None:
-        # Soft skip (empty provider slot, provider error). Retry once, then the
-        # secondary model, before giving up. A skip does not count toward the
-        # consecutive-reject breaker.
-        why = "the previous attempt returned nothing; translate the whole message"
-        translated, reason = _retry_rejected(
-            loc_provider, payloads[idx], why, language, locale, model, cfg,
-            glossary_block, register, report, glossary=item_glossary,
+def _checked(st: _Run, lc: _Loc, job: _Job, text: str) -> tuple[str | None, str | None]:
+    """The accept gate: ``(clean text, None)`` or ``(None, reason)``."""
+    return _candidate(
+        st.cfg, job.item.source, text, lc.locale, job.glossary,
+        placeholder_mask=job.payload.placeholder_mask,
+        frame_samples=job.payload.frame_samples,
+        check_html=True if job.payload.html else None,
+    )
+
+
+def _scored(st: _Run, lc: _Loc, job: _Job, text: str):
+    return score_candidate(
+        lc.loc_provider,
+        source=job.item.source, translated=text, locale=lc.locale,
+        language=lc.language, glossary=job.glossary, cfg=st.cfg,
+        max_chars=job.max_chars, message_key=job.payload.message_key,
+        context=job.payload.context, llm_score=lc.score_llm,
+    )
+
+
+def _ask_again(st: _Run, lc: _Loc, job: _Job, why: str, model: str) -> tuple[str | None, str | None]:
+    return _retry_rejected(
+        lc.loc_provider, job.payload, why, lc.language, lc.locale, model, st.cfg,
+        lc.glossary_block, lc.register, st.report, glossary=job.glossary,
+    )
+
+
+def _escalate(st: _Run, lc: _Loc, job: _Job, why: str) -> tuple[str | None, str | None]:
+    """Whole-message retry with the locale's secondary model (ADR-21)."""
+    if not job.secondary:
+        return None, why
+    st.report(f"    ESCALATE: {job.name}/{lc.locale} -> {job.secondary} -- {why}")
+    if uses_icu(getattr(st.cfg, "catalog_standard", None)) and has_icu_choice(job.item.source):
+        # Plural/select: the secondary gets the ICU whole-message prompt (ADR-124).
+        out, why2, _dead = _translate_icu_whole(
+            lc.loc_provider, job.payload, lc.language, lc.locale, job.secondary, st.cfg,
+            lc.glossary_block, lc.register, st.report, glossary=job.glossary, rejection=why,
         )
-        if translated is None:
-            translated, reason = _escalate(reason or why)
-        if translated is None:
-            report(f"    SKIP (provider): {item.namespace}.{item.key}/{locale} -- {reason}")
-            result.skipped.append(f"{locale}/{item.namespace}.{item.key}")
-            return False
     else:
-        translated, reason = _candidate(cfg,
-            item.source, translated, locale, item_glossary,
-            placeholder_mask=payloads[idx].placeholder_mask,
-            frame_samples=payloads[idx].frame_samples,
-            check_html=True if payloads[idx].html else None,
-        )
-        if (translated is None and reason and uses_icu(getattr(cfg, "catalog_standard", None))
-                and needs_icu_decomposition(item.source)):
-            # A long ICU message rejected by the per-key gate (e.g. a forbidden term the
-            # batch glossary lacked): a whole-text retry drops arguments, so go back
-            # through the ICU strategies with this key's glossary (ADR-132).
-            from .translate_items import _translate_icu_message
+        out, why2 = _ask_again(st, lc, job, why, job.secondary)
+    if out is not None:
+        st.result.escalated.append(job.slot)
+        job.written_by = job.secondary
+    return out, why2
 
-            report(f"    RETRY (ICU): {item.namespace}.{item.key}/{locale} -- {reason}")
-            retried = _translate_icu_message(
-                loc_provider, payloads[idx], language, locale, model, cfg, glossary_block,
-                register, report, glossary=item_glossary,
-            )
-            if retried is not None:
-                # The same gate as the first answer: the retry used to be saved unchecked (code health A5).
-                translated, reason = _candidate(cfg,
-                    item.source, retried, locale, item_glossary,
-                    placeholder_mask=payloads[idx].placeholder_mask,
-                    frame_samples=payloads[idx].frame_samples,
-                    check_html=True if payloads[idx].html else None,
-                )
-        if translated is None and reason:
-            report(f"    RETRY: {item.namespace}.{item.key}/{locale} -- {reason}")
-            translated, reason = _retry_rejected(
-                loc_provider, payloads[idx], reason, language, locale, model, cfg,
-                glossary_block, register, report, glossary=item_glossary,
-            )
-        if translated is None and reason:
-            translated, reason = _escalate(reason)
-    if translated is not None and getattr(cfg, "translate_soft_retry", True):
-        translated = _soft_retry(
-            loc_provider, payloads[idx], item, translated, item_glossary,
-            language, locale,
-            model, cfg, glossary_block, register, report,
+
+def _get_missing(st: _Run, lc: _Loc, job: _Job) -> str | None:
+    """The model gave no text: ask again, then the secondary model. None: skipped, and noted as such.
+
+    A skip does not count toward the consecutive-reject breaker.
+    """
+    if job.payload.icu_failure is not None:
+        # The ICU route already tried the whole message and then fragments on the primary model (ADR-124); only the
+        # secondary model is left. A final failure is flagged icu_failed, not counted as a provider error.
+        text, reason = _escalate(st, lc, job, job.payload.icu_failure)
+        if text is None:
+            st.report(f"    SKIP (icu_failed): {job.name}/{lc.locale} -- {reason}")
+            st.result.icu_failed.append(job.slot)
+            _append_flag(
+                st.flag_store, lc.locale, job.item.namespace, job.item.key, ICU_FAILED, opened=st.flags_opened)
+        return text
+    why = "the previous attempt returned nothing; translate the whole message"
+    text, reason = _ask_again(st, lc, job, why, lc.model)
+    if text is None:
+        text, reason = _escalate(st, lc, job, reason or why)
+    if text is None:
+        st.report(f"    SKIP (provider): {job.name}/{lc.locale} -- {reason}")
+        st.result.skipped.append(job.slot)
+    return text
+
+
+def _check_answer(st: _Run, lc: _Loc, job: _Job, answer: str) -> tuple[str | None, str | None]:
+    """Gate the model's answer; a refused one is asked again with the reason, last on the secondary model."""
+    text, reason = _checked(st, lc, job, answer)
+    if (text is None and reason and uses_icu(getattr(st.cfg, "catalog_standard", None))
+            and needs_icu_decomposition(job.item.source)):
+        # A long ICU message rejected by the per-key gate (e.g. a forbidden term the
+        # batch glossary lacked): a whole-text retry drops arguments, so go back
+        # through the ICU strategies with this key's glossary (ADR-132).
+        from .translate_items import _translate_icu_message
+
+        st.report(f"    RETRY (ICU): {job.name}/{lc.locale} -- {reason}")
+        retried = _translate_icu_message(
+            lc.loc_provider, job.payload, lc.language, lc.locale, lc.model, st.cfg, lc.glossary_block,
+            lc.register, st.report, glossary=job.glossary,
         )
-    if translated is None:
-        report(f"    REJECT: {item.namespace}.{item.key}/{locale} -- {reason}")
-        result.rejected.append(f"{locale}/{item.namespace}.{item.key}")
-        st.consecutive_fail += 1
-        if max_consec and st.consecutive_fail >= max_consec:
-            report(
-                f"abort: {st.consecutive_fail} consecutive rejects/skips — "
-                "check model/prompt (missing pin, wrong model, or few-shot bleed)"
-            )
-            result.aborted = True
-            st.abort_run = True
-            return True
+        if retried is not None:
+            # The same gate as the first answer: the retry used to be saved unchecked (code health A5).
+            text, reason = _checked(st, lc, job, retried)
+    if text is None and reason:
+        st.report(f"    RETRY: {job.name}/{lc.locale} -- {reason}")
+        text, reason = _ask_again(st, lc, job, reason, lc.model)
+    if text is None and reason:
+        text, reason = _escalate(st, lc, job, reason)
+    return text, reason
+
+
+def _note_reject(st: _Run, lc: _Loc, job: _Job, reason: str | None) -> bool:
+    """Count a rejected text; True when too many in a row stop the run."""
+    st.report(f"    REJECT: {job.name}/{lc.locale} -- {reason}")
+    st.result.rejected.append(job.slot)
+    st.consecutive_fail += 1
+    if not st.max_consec or st.consecutive_fail < st.max_consec:
         return False
+    st.report(
+        f"abort: {st.consecutive_fail} consecutive rejects/skips — "
+        "check model/prompt (missing pin, wrong model, or few-shot bleed)"
+    )
+    st.result.aborted = True
+    st.abort_run = True
+    return True
 
-    st.consecutive_fail = 0
 
-    max_chars = notes.max_chars(item.namespace, item.key)
-    warn = check_translation_length(item.source, translated, locale, max_chars)
+def _fit_length(st: _Run, lc: _Loc, job: _Job, text: str) -> tuple[str, list[dict]]:
+    """Shorten a text over its limit; ``(text, history rows)`` where a row keeps the long form."""
+    item, notes = job.item, st.notes
+    warn = check_translation_length(item.source, text, lc.locale, job.max_chars)
     if warn:
-        report(f"    WARN: {item.namespace}.{item.key}/{locale} -- {warn}")
-
-    long_candidate = translated
-    if max_chars and len(translated) > max_chars:
-        translated = _shorten(
-            loc_provider, item, translated, language, max_chars, model,
-            cfg, glossary_block, notes, register, report,
-            glossary=item_glossary,
-            check_html=True if payloads[idx].html else None,
+        st.report(f"    WARN: {job.name}/{lc.locale} -- {warn}")
+    long_text = text
+    if job.max_chars and len(text) > job.max_chars:
+        text = _shorten(
+            lc.loc_provider, item, text, lc.language, job.max_chars, lc.model,
+            st.cfg, lc.glossary_block, notes, lc.register, st.report,
+            glossary=job.glossary, check_html=True if job.payload.html else None,
         )
-
-    translated = apply_soft_hyphens(translated, locale)
-
+    text = apply_soft_hyphens(text, lc.locale)
     full_key = notes.full_key(item.namespace, item.key)
-    unshortened_meta: list[dict] | None = None
-    if (
-        full_key
-        and max_chars
-        and locale in getattr(cfg, "length_sensitive", ["de"])
-        and long_candidate != translated
-    ):
+    if (full_key and job.max_chars and long_text != text
+            and lc.locale in getattr(st.cfg, "length_sensitive", ["de"])):
         # Keep the unshortened string in history metadata only —
         # never write a sibling fullKey via this short-key path.
-        unshortened_meta = [{
-            "role": "unshortened",
-            "fullKey": full_key,
-            "text": long_candidate,
-        }]
+        return text, [{"role": "unshortened", "fullKey": full_key, "text": long_text}]
+    return text, []
 
-    prev = catalog.load(locale, item.namespace).get(item.key)
-    if pre_translate:
-        entry_now = state.entry(locale, item.namespace, item.key)
-        if not accept_allowed(
-            item.source, entry_now,
-            force=force, allow_current=only_keys is not None,
-            context=notes.stale_args(item.namespace, item.key),
-        ):
-            report(
-                f"    SKIP {item.namespace}.{item.key}/{locale}: "
-                "no longer needs write (verified or already current)"
-            )
-            return False
-        record_candidate(
-            state=state, scores=scores, history=history,
-            locale=locale, namespace=item.namespace, key=item.key,
-            source=item.source, previous=prev, text=translated,
-            model=model, quality_score=0.0, quality_signals=[],
-            trigger="pre-translate", status="machine",
-            provider=cfg.provider_kind_for(locale),
-            pending_history=pending_history,
-            record_score=False,
-            **notes.stale_args(item.namespace, item.key),
-        )
-        st.queue_write(item, translated)
-        result.touched.add((item.namespace, locale))
-        result.written += 1
-        return False
-    quality = score_candidate(
-        loc_provider,
-        source=item.source, translated=translated, locale=locale,
-        language=language, glossary=item_glossary, cfg=cfg,
-        max_chars=max_chars,
-        message_key=(
-            f"{item.namespace}.{item.key}" if item.namespace else item.key
-        ),
-        context=payloads[idx].context,
-        llm_score=score_llm,
-    )
 
-    cut = improve_score_cut(cfg, scorer=quality.scorer, locale=locale)
+def _choose(st: _Run, lc: _Loc, idx: int, job: _Job, text: str, llm_items, payloads):
+    """Score the text; a weak one competes with a second try and with the secondary model.
+
+    Returns ``(text, quality, used_model, candidates)``.
+    """
+    quality = _scored(st, lc, job, text)
+    cut = improve_score_cut(st.cfg, scorer=quality.scorer, locale=lc.locale)
     if len(llm_items) > 1 and quality.score < cut:
-        payload = payloads[idx]
         alt = _translate_payload(
-            loc_provider, payload, language, locale, model, cfg,
-            glossary_block, register, report,
-            glossary=item_glossary, n_samples=n_samples, threshold=cut,
-            llm_score=score_llm,
+            lc.loc_provider, job.payload, lc.language, lc.locale, lc.model, st.cfg,
+            lc.glossary_block, lc.register, st.report,
+            glossary=job.glossary, n_samples=st.n_samples, threshold=cut, llm_score=lc.score_llm,
         )
-        if alt:
-            alt, reason = _candidate(cfg, 
-                item.source, alt, locale, item_glossary,
-                placeholder_mask=payload.placeholder_mask,
-                frame_samples=payload.frame_samples,
-                check_html=True if payload.html else None,
-            )
-            if alt is not None:
-                alt_quality = score_candidate(
-                    loc_provider,
-                    source=item.source, translated=alt, locale=locale,
-                    language=language, glossary=item_glossary, cfg=cfg,
-                    max_chars=max_chars,
-                    message_key=payload.message_key,
-                    context=payload.context,
-                    llm_score=score_llm,
-                )
-                if alt_quality.score > quality.score:
-                    translated, quality = alt, alt_quality
-
-    translated, quality, used_model, candidates_payload = _dual_candidate(
-        st, lc, idx, item, translated, quality, item_glossary, max_chars, payloads,
+        alt = _checked(st, lc, job, alt)[0] if alt else None
+        if alt is not None:
+            alt_quality = _scored(st, lc, job, alt)
+            if alt_quality.score > quality.score:
+                text, quality, job.written_by = alt, alt_quality, lc.model
+    return _dual_candidate(
+        st, lc, idx, job.item, text, quality, job.glossary, job.max_chars, payloads, job.written_by,
     )
 
-    cut = improve_score_cut(cfg, scorer=quality.scorer, locale=locale)
-    if quality.score < cut and not defer_scoring:
+
+def _held_back(st: _Run, lc: _Loc, job: _Job, text: str, quality, used_model: str, prev) -> bool:
+    """Flag a low score; True when the text only becomes a draft because it must not replace the current one."""
+    item = job.item
+    if quality.score < improve_score_cut(st.cfg, scorer=quality.scorer, locale=lc.locale):
         reason = quality.signals[0] if quality.signals else "low quality score"
-        _append_flag(
-            flag_store, locale, item.namespace, item.key, reason,
-            opened=flags_opened,
-        )
-        result.flagged_low_score.append(f"{locale}/{item.namespace}.{item.key}")
-        report(f"    LOW SCORE {quality.score:.2f}: {reason}")
-
-    if not defer_scoring:
-        held = hold_reason(
-            cfg, source=item.source, previous=prev,
-            entry=state.entry(locale, item.namespace, item.key),
-            old_score=scores.get(locale, item.namespace, item.key),
-            text=translated, quality=quality,
-        )
-        if held:
-            hold_as_draft(
-                cfg, locale=locale, namespace=item.namespace, key=item.key,
-                source=item.source, text=translated, score=quality.score,
-                model=used_model, reason=held,
-            )
-            result.held.append(f"{locale}/{item.namespace}.{item.key}")
-            report(f"    HOLD {item.namespace}.{item.key}/{locale}: {held} (kept as draft)")
-            return False
-
-    hist_candidates = candidates_payload
-    if unshortened_meta:
-        hist_candidates = list(candidates_payload or []) + unshortened_meta
-
-    entry_now = state.entry(locale, item.namespace, item.key)
-    if not accept_allowed(
-        item.source, entry_now,
-        force=force, allow_current=only_keys is not None,
-        context=notes.stale_args(item.namespace, item.key),
-    ):
-        report(
-            f"    SKIP {item.namespace}.{item.key}/{locale}: "
-            "no longer needs write (verified or already current)"
-        )
+        _append_flag(st.flag_store, lc.locale, item.namespace, item.key, reason, opened=st.flags_opened)
+        st.result.flagged_low_score.append(job.slot)
+        st.report(f"    LOW SCORE {quality.score:.2f}: {reason}")
+    held = hold_reason(
+        st.cfg, source=item.source, previous=prev,
+        entry=st.state.entry(lc.locale, item.namespace, item.key),
+        old_score=st.scores.get(lc.locale, item.namespace, item.key),
+        text=text, quality=quality,
+    )
+    if not held:
         return False
-    fresh = catalog.load(locale, item.namespace).get(item.key)
-    if (
-        item.current and isinstance(fresh, str) and fresh != item.current
-        and item.key not in pending.get((item.namespace, locale), {})
-    ):
-        report(
-            f"    SKIP {item.namespace}.{item.key}/{locale}: "
-            "target was edited outside the run; run adopt to keep it"
-        )
-        result.external_edit.append(f"{locale}/{item.namespace}.{item.key}")
-        return False
+    hold_as_draft(
+        st.cfg, locale=lc.locale, namespace=item.namespace, key=item.key,
+        source=item.source, text=text, score=quality.score, model=used_model, reason=held,
+    )
+    st.result.held.append(job.slot)
+    st.report(f"    HOLD {job.name}/{lc.locale}: {held} (kept as draft)")
+    return True
 
-    quality = with_consistency(quality, payloads[idx].sample_consistency)
+
+def _still_wanted(st: _Run, lc: _Loc, job: _Job) -> bool:
+    """False when the text was verified or became current while the model was working."""
+    item = job.item
+    if accept_allowed(
+        item.source, st.state.entry(lc.locale, item.namespace, item.key),
+        force=st.force, allow_current=st.only_keys is not None,
+        context=st.notes.stale_args(item.namespace, item.key),
+    ):
+        return True
+    st.report(f"    SKIP {job.name}/{lc.locale}: no longer needs write (verified or already current)")
+    return False
+
+
+def _edited_outside(st: _Run, lc: _Loc, job: _Job) -> bool:
+    """True when somebody changed the text in the file since this run picked it."""
+    item = job.item
+    fresh = st.catalog.load(lc.locale, item.namespace).get(item.key)
+    if (not item.current or not isinstance(fresh, str) or fresh == item.current
+            or item.key in st.pending.get((item.namespace, lc.locale), {})):
+        return False
+    st.report(f"    SKIP {job.name}/{lc.locale}: target was edited outside the run; run adopt to keep it")
+    st.result.external_edit.append(job.slot)
+    return True
+
+
+def _record(st: _Run, lc: _Loc, job: _Job, text: str, prev, **details) -> dict:
+    """Record the text and stage its write."""
+    item = job.item
     entry = record_candidate(
-        state=state, scores=scores, history=history,
-        locale=locale, namespace=item.namespace, key=item.key,
-        source=item.source, previous=prev, text=translated,
-        model=used_model, quality_score=quality.score,
-        quality_signals=quality.signals, trigger=trigger,
-        provider=cfg.provider_kind_for(locale),
-        dimensions=quality.dimensions, scorer=quality.scorer,
-        issues=quality.issues,
-        candidates=hist_candidates,
-        pending_history=pending_history,
-        **notes.stale_args(item.namespace, item.key),
+        state=st.state, scores=st.scores, history=st.history,
+        locale=lc.locale, namespace=item.namespace, key=item.key,
+        source=item.source, previous=prev, text=text,
+        provider=st.cfg.provider_kind_for(lc.locale), pending_history=st.pending_history,
+        **details, **st.notes.stale_args(item.namespace, item.key),
     )
-    tm.record(
-        locale=locale,
-        source=item.source,
-        text=translated,
-        model=used_model,
-        context=payloads[idx].context,
-        provider=cfg.provider_kind_for(locale),
-        quality_score=quality.score,
+    st.queue_write(item, text)
+    st.result.touched.add((item.namespace, lc.locale))
+    st.result.written += 1
+    return entry
+
+
+def _save(st: _Run, lc: _Loc, job: _Job, text: str, quality, used_model: str, candidates, prev) -> None:
+    item, context = job.item, job.payload.context
+    quality = with_consistency(quality, job.payload.sample_consistency)
+    entry = _record(
+        st, lc, job, text, prev,
+        model=used_model, quality_score=quality.score, quality_signals=quality.signals, trigger=st.trigger,
+        dimensions=quality.dimensions, scorer=quality.scorer, issues=quality.issues, candidates=candidates,
+    )
+    st.pending_tm.append(((lc.locale, item.namespace, item.key), functools.partial(
+        st.tm.record,
+        locale=lc.locale, source=item.source, text=text, model=used_model, context=context,
+        provider=st.cfg.provider_kind_for(lc.locale), quality_score=quality.score,
         verified=bool(entry.get("verified_at")),
+    )))
+    if st.defer_scoring:
+        st.phase_a_written.append(PendingScoreItem(
+            locale=lc.locale, namespace=item.namespace, key=item.key, source=item.source, translated=text,
+            max_chars=job.max_chars, message_key=job.payload.message_key, context=context,
+        ))
+
+
+def _process_translation(st: _Run, lc: _Loc, idx: int, item, translated, llm_items, payloads) -> bool:
+    """Take one generated translation through get, check, choose and save; True means abort the run."""
+    st.done += 1
+    report_progress(st.done, len(st.work), f"{item.namespace}.{item.key} -> {item.locale}")
+    report_metric(done=st.done, total=len(st.work))
+
+    secondary = None if lc.cloud_kind else st.cfg.secondary_model_for(lc.locale)
+    job = _Job(
+        item=item, payload=payloads[idx], glossary=_item_glossary(st.cfg, st.notes, item),
+        max_chars=st.notes.max_chars(item.namespace, item.key),
+        secondary=secondary if secondary != lc.model else None, written_by=lc.model,
     )
 
-    st.queue_write(item, translated)
-    result.touched.add((item.namespace, locale))
-    result.written += 1
-    if defer_scoring:
-        phase_a_written.append(PendingScoreItem(
-            locale=locale,
-            namespace=item.namespace,
-            key=item.key,
-            source=item.source,
-            translated=translated,
-            max_chars=max_chars,
-            message_key=(
-                f"{item.namespace}.{item.key}" if item.namespace else item.key
-            ),
-            context=payloads[idx].context,
-        ))
+    reason = None
+    if translated is None:
+        text = _get_missing(st, lc, job)
+        if text is None:
+            return False
+    else:
+        text, reason = _check_answer(st, lc, job, translated)
+    if text is not None and getattr(st.cfg, "translate_soft_retry", True):
+        first = text
+        text = _soft_retry(
+            lc.loc_provider, job.payload, item, text, job.glossary, lc.language, lc.locale,
+            lc.model, st.cfg, lc.glossary_block, lc.register, st.report,
+        )
+        if text != first:
+            job.written_by = lc.model
+    if text is None:
+        return _note_reject(st, lc, job, reason)
+    st.consecutive_fail = 0
+
+    text, long_form = _fit_length(st, lc, job, text)
+    prev = st.catalog.load(lc.locale, item.namespace).get(item.key)
+    if st.pre_translate:
+        if _still_wanted(st, lc, job):
+            _record(
+                st, lc, job, text, prev, model=job.written_by, quality_score=0.0, quality_signals=[],
+                trigger="pre-translate", status="machine", record_score=False,
+            )
+        return False
+
+    text, quality, used_model, candidates = _choose(st, lc, idx, job, text, llm_items, payloads)
+    if not st.defer_scoring and _held_back(st, lc, job, text, quality, used_model, prev):
+        return False
+    if _still_wanted(st, lc, job) and not _edited_outside(st, lc, job):
+        if long_form:
+            candidates = list(candidates or []) + long_form
+        _save(st, lc, job, text, quality, used_model, candidates, prev)
     return False

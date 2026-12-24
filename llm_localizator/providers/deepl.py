@@ -7,7 +7,6 @@ Requires ``DEEPL_AUTH_KEY`` in the environment. Formality maps from the project
 from __future__ import annotations
 
 import json
-import os
 import urllib.parse
 import urllib.request
 
@@ -111,10 +110,13 @@ class DeepLProvider(Provider):
         self.last_usage = None
         self._billed = 0
         timeout = request.timeout_s or DEFAULT_TIMEOUT_S
-        translations = self._translate_many(
-            sources, target, source_lang=source_lang, timeout=timeout,
-        )
-        self.last_usage = {"billed_characters": self._billed}
+        try:
+            translations = self._translate_many(
+                sources, target, source_lang=source_lang, timeout=timeout,
+            )
+        finally:
+            if self._billed:  # also for an answer we refuse: DeepL charged for it
+                self.last_usage = {"billed_characters": self._billed}
         if request.schema is not None:
             return json.dumps(translations, ensure_ascii=False)
         return translations[0]
@@ -125,7 +127,10 @@ class DeepLProvider(Provider):
         req = urllib.request.Request(
             self.api_url,
             data=urllib.parse.urlencode(pairs).encode("utf-8"),
-            headers={"Content-Type": "application/x-www-form-urlencoded"},
+            headers={
+                "Content-Type": "application/x-www-form-urlencoded",
+                "Authorization": f"DeepL-Auth-Key {self.auth_key}",  # DeepL refuses a key in the body (403)
+            },
             method="POST",
         )
         return urlopen_json(req, timeout, "DeepL").get("translations") or []
@@ -135,7 +140,6 @@ class DeepLProvider(Provider):
         timeout: float = 120, formality: bool = True,
     ) -> list[str]:
         pairs: list[tuple[str, str]] = [
-            ("auth_key", self.auth_key),
             ("source_lang", source_lang),
             ("target_lang", target_lang),
         ]
@@ -158,18 +162,20 @@ class DeepLProvider(Provider):
             # A bad request will not succeed per item and a failed batch may
             # already be billed; never fan out.
             raise
+        self._billed += sum(
+            int(bc) if bc is not None else len(text)
+            for bc, text in zip((row.get("billed_characters") for row in rows), texts)
+        )
         if len(rows) != len(texts):
             raise ProviderError(
                 f"DeepL returned {len(rows)} translation(s) for {len(texts)} source(s)"
             )
         outs: list[str] = []
-        for row, text in zip(rows, texts, strict=True):
+        for row in rows:
             out = str(row.get("text", "")).strip()
             if not out:
                 raise ProviderError("DeepL returned an empty translation")
             outs.append(out)
-            bc = row.get("billed_characters")
-            self._billed += int(bc) if bc is not None else len(text)
         return outs
 
     def health_check(self) -> bool:

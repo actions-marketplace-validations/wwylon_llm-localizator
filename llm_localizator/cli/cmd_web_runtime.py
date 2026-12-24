@@ -8,6 +8,7 @@ import json
 from ..ops.roundtrip import op_check_roundtrip
 from ..ops.web_runtime import op_check_keys, op_runtime
 from ..projects import resolve
+from .output import print_result
 
 __all__ = ["run_runtime", "run_check_keys", "run_check_roundtrip"]
 
@@ -17,10 +18,7 @@ def _emit(result, as_json: bool) -> int:
         print(json.dumps({"ok": result.ok, "summary": result.summary, **result.data},
                          ensure_ascii=False, indent=2))
         return result.exit_code
-    print(result.summary)
-    for line in result.lines:
-        print(line)
-    return result.exit_code
+    return print_result(result)
 
 
 def run_runtime(args: argparse.Namespace) -> int:

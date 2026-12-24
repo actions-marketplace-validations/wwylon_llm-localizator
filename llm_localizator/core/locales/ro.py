@@ -7,6 +7,7 @@ from .base import LocaleProfile
 PROFILE = LocaleProfile(
     code="ro",
     name="Romanian",
+    name_ending=4,
     stopwords=frozenset("și în nu este pentru cu un o care sau sunt la din pe fără mai de pas".split()),
     letters="ăâîșțşţ",
     plural_categories=("one", "few", "other"),

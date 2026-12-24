@@ -16,7 +16,7 @@ import json
 import re
 from pathlib import Path, PurePosixPath
 
-from .base import HardcodedString, ScanResult, relative_posix
+from .base import HardcodedString, ScanResult, line_number, relative_posix
 from .prose import LabelWordMatcher, grade, is_lone_word, is_short_label
 from .usage_calls import routed_re
 
@@ -304,5 +304,5 @@ def scan_content_file(scanner, path: Path, lines: list[str], result: ScanResult)
     elif suffix == ".plist":
         text = "\n".join(lines)
         for match in _PLIST_PAIR.finditer(text):
-            line = text.count("\n", 0, match.start()) + 1
+            line = line_number(text, match.start())
             _report(result, rel, line, " ".join(match.group(2).split()), "Info.plist")

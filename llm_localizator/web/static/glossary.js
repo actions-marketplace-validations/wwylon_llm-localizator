@@ -92,17 +92,19 @@
     return text;
   }
 
+  var page = LLMApi.onPage();
   function load() {
-    state.project = select.value;
+    var name = select.value;  // state.project follows when its terms are on the screen (code health D7)
     state.editing = null;
     state.importPending = null;
     body.replaceChildren(el("p", "empty-state", uiT("dash_loading", "Loading…")));
     var get = (window.LLMApi && LLMApi.apiGet)
-      ? LLMApi.apiGet("/api/glossary", { project: state.project })
-      : fetch("/api/glossary?project=" + encodeURIComponent(state.project)).then(function (response) {
+      ? LLMApi.apiGet("/api/glossary", { project: name })
+      : fetch("/api/glossary?project=" + encodeURIComponent(name)).then(function (response) {
           return response.json();
         });
-    get.then(function (payload) {
+    page.load(name, get).then(function (payload) {
+      state.project = name;
       if (!payload.ok) throw new Error(payload.error || uiT("gl_no_glossary", "no glossary"));
       state.domains = payload.domains || {};
       state.locales = payload.locales || [];
@@ -784,12 +786,6 @@
     return overlay;
   }
 
-  var scope = (window.LLMApi && LLMApi.requestScope) ? LLMApi.requestScope() : null;
-  var _loadImpl = load;
-  load = function () {
-    if (scope) scope.next();
-    return _loadImpl.apply(this, arguments);
-  };
   select.addEventListener("change", load);
   var navGen = window.__LLM_NAV_GEN || 0;
   document.addEventListener("click", function (event) {

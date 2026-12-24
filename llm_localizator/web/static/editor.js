@@ -155,6 +155,9 @@
   ED.fullEditDistance = fullEditDistance;
   ED.localeLabel = localeLabel;
   ED.openRow = openRow;
+  ED.reloadRow = reloadRow;
+  ED.takeConflict = takeConflict;
+  ED.draftId = draftId;
   ED.paintComments = paintComments;
   ED.params = params;
   ED.post = post;
@@ -416,8 +419,14 @@
       return;
     }
     var gen = (state.listGen = (state.listGen || 0) + 1);
+    var project = state.project;
+    var locale = state.locale;
     fetchMessages().then(function (payload) {
       if (gen !== state.listGen) return;
+      (payload.rows || []).forEach(function (row) {
+        row._project = project;
+        state.seenText[rowId(row)] = (row.values && row.values[locale]) || "";
+      });
       if (payload && payload.ok === false) {
         list.replaceChildren(el("p", "search-error", payload.error || uiT("ed_messages_failed", "Could not load messages")));
         return;
@@ -450,6 +459,19 @@
     }).catch(function (err) {
       list.replaceChildren(el("p", "search-error", String(err.message || err)));
     });
+  }
+
+  function draftId(row, locale) {
+    return LLMApi.drafts.id(row._project || state.project, locale, row.namespace, row.key);
+  }
+
+  /** Another writer was faster. Take over their text as the one the person has now seen, and show it. */
+  function takeConflict(row, locale, data) {
+    if (!row.values) row.values = {};
+    row.values[locale] = data.current || "";
+    state.seenText[rowId(row)] = row.values[locale];
+    LLMApi.drafts.rebase(draftId(row, locale), row.values[locale]);
+    data.error = (data.error || "") + " → " + (data.current || "—");
   }
 
   function rowId(row) {
@@ -562,7 +584,14 @@
     area.spellcheck = true;
     area.rows = 2;
     area.id = "cell-" + id.replace(/\t/g, "__");
-    area.value = (row.values && row.values[state.locale]) || "";
+    var draft = LLMApi.drafts.get(draftId(row, state.locale));
+    area.value = draft && typeof draft.value === "string"
+      ? draft.value : ((row.values && row.values[state.locale]) || "");
+    area.addEventListener("input", function () {
+      var saved = (row.values && row.values[area.lang]) || "";
+      if (area.value === saved) LLMApi.drafts.drop(draftId(row, area.lang));
+      else LLMApi.drafts.keep(draftId(row, area.lang), area.value, saved);
+    });
     area.addEventListener("click", function (event) { event.stopPropagation(); });
     area.addEventListener("focus", function () {
       state.row = row;
@@ -575,7 +604,7 @@
       }
     });
     area.addEventListener("blur", function () {
-      var original = (row.values && row.values[state.locale]) || "";
+      var original = (row.values && row.values[area.lang]) || "";
       if (area.value !== original) saveCell(row, area);
     });
     tdLoc.appendChild(area);
@@ -609,18 +638,24 @@
     area._saving = true;
     area._saveAgain = false;
     var locale = area.lang || state.locale;
+    var draft = LLMApi.drafts.get(draftId(row, locale));
     var payload = {
+      project: row._project || state.project,
       locale: locale,
       namespace: row.namespace,
       key: row.key,
       value: area.value,
-      expectedValue: (row.values && row.values[locale]) || "",
+      expectedValue: draft ? draft.base : ((row.values && row.values[locale]) || ""),
     };
     post("/api/save", payload).then(function (data) {
+      if (data.conflict) takeConflict(row, locale, data);
       if (!data.ok) throw new Error(data.error || uiT("ed_save_failed", "save failed"));
       state.editedSession[rowId(row)] = true;
       if (!row.values) row.values = {};
       row.values[locale] = payload.value;
+      state.seenText[rowId(row)] = payload.value;
+      if (area.value === payload.value) LLMApi.drafts.drop(draftId(row, locale));
+      else LLMApi.drafts.rebase(draftId(row, locale), payload.value);
       if (!row.statuses) row.statuses = {};
       row.statuses[locale] = "human";
       updateStats();
@@ -660,6 +695,10 @@
   function paintExpand(row) {
     var tbody = document.getElementById("editor-tbody");
     if (!tbody) return;
+    var typing = document.activeElement;  // a repaint must not take the cursor away
+    var typingId = typing && typing.tagName === "TEXTAREA" && typing.id
+      && document.getElementById("editor-pane") && document.getElementById("editor-pane").contains(typing) ? typing.id : "";
+    var caret = typingId ? [typing.selectionStart, typing.selectionEnd] : null;
     var existing = document.getElementById("editor-expand-row");
     if (existing) existing.remove();
     var tr = el("tr", "editor-expand-row");
@@ -685,6 +724,11 @@
     if (anchor && anchor.nextSibling) tbody.insertBefore(tr, anchor.nextSibling);
     else tbody.appendChild(tr);
     paintPane(row);
+    var again = typingId && document.getElementById(typingId);
+    if (again) {
+      again.focus();
+      again.setSelectionRange(caret[0], caret[1]);
+    }
   }
 
   function openRow(row) {
@@ -693,18 +737,27 @@
       closeExpand();
       return;
     }
-    state.row = row;
     if (lsFlag(FOLLOW_KEY)) {
       // The app in localization mode scrolls to this text (ADR-172).
       post("/api/live/focus", { locale: state.locale, namespace: row.namespace, key: row.key, source: "web" })
         .catch(function () { /* nobody listening */ });
     }
+    reloadRow(row);
+  }
+
+  /** Load one row and paint its pane; an open pane stays open. */
+  function reloadRow(row) {
+    state.row = row;
+    var project = state.project;
+    var locale = state.locale;
     apiGet("/api/messages/row", {
       locales: rowLocales().join(","),
       namespace: row.namespace,
       key: row.key,
     }).then(function (payload) {
       if (!payload.ok) throw new Error(payload.error || uiT("ed_row_failed", "Could not load this row"));
+      if (state.project !== project || state.locale !== locale || !state.row) return;  // a late answer
+      payload.row._project = project;
       // Another row may have been opened while this request was in flight.
       if (state.row && rowId(state.row) !== rowId(row) && rowId(state.row) !== rowId(payload.row)) {
         return;
@@ -1093,6 +1146,7 @@
     state.project = select.value;
     state.selected = {};
     state.row = null;
+    state.seenText = {};
     state.listGen = (state.listGen || 0) + 1;
     if (!state.project) {
       body.replaceChildren(el("p", "empty-state", uiT("ed_select_project", "Select a project…")));

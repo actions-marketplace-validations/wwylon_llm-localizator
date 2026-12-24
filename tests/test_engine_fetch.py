@@ -162,6 +162,7 @@ def test_fetched_engine_loads_but_never_shadows_a_builtin(site, tmp_path: Path, 
     assert engines["my-engine"].source == "fetched" and engines["claude-haiku"].source == "builtin"
 
 
+@pytest.mark.slow
 def test_op_engine_fetch_reports_and_never_raises(site, tmp_path: Path, monkeypatch, make_config) -> None:
     monkeypatch.setenv("LLM_LOCALIZE_HOME", str(tmp_path / "home"))
     site.put("my-engine", FETCHED)

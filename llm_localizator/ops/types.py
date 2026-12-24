@@ -80,6 +80,13 @@ class OpResult:
     lines: list[str] = field(default_factory=list)
     data: dict[str, Any] = field(default_factory=dict)
 
+    @classmethod
+    def fail(cls, command: str, summary: str, *, exit_code: int = 1, lines: list[str] | None = None,
+             data: dict[str, Any] | None = None) -> OpResult:
+        """A failed operation. The exit codes are a contract for scripts (docs/exit-codes.md): 1 = it did not work,
+        64 = wrong input or configuration."""
+        return cls(ok=False, exit_code=exit_code, command=command, summary=summary, lines=lines or [], data=data or {})
+
     def to_dict(self) -> dict:
         out = asdict(self)
         out["schema_version"] = OP_SCHEMA_VERSION
@@ -212,6 +219,8 @@ class TranslateRequest:
     multi_sample: int | None = None
     # Only the keys a ``sync --diff`` work manifest lists.
     manifest: str | None = None
+    # Exactly the texts of an earlier ``preview`` (its id), ADR-200.
+    preview: str | None = None
     submit: bool = False
     keys: list[str] | None = None
     pre_translate: bool = False
@@ -251,6 +260,28 @@ class BakeoffRequest:
 
 
 @dataclass
+class UndoRequest:
+    """Bring back the texts from before one run (ADR-201). Without ``run``: list the runs."""
+
+    run: str | None = None  # a run id, or "last"
+    locales: list[str] | None = None
+    keys: list[str] | None = None
+    confirm: bool = False
+
+
+@dataclass
+class PreviewRequest:
+    """What a translate run would do and cost (ADR-200)."""
+
+    locales: list[str] | None = None
+    namespace: str | None = None
+    namespaces: list[str] | None = None
+    force: bool = False
+    batch_size: int = 10
+    limit: int = 5  # example texts per language
+
+
+@dataclass
 class EstimateCostRequest:
     locales: list[str] | None = None
     namespace: str | None = None
@@ -260,6 +291,8 @@ class EstimateCostRequest:
     collection: str | None = None
     #: ``translate`` (due strings) or ``review`` / ``rescore`` (translated strings judged by the project model; M6).
     purpose: str = "translate"
+    #: Only the texts of this ``preview`` that still wait (ADR-200).
+    preview: str | None = None
 
 
 @dataclass
@@ -483,6 +516,8 @@ class AnalyticsRequest:
     model: str | None = None
     last: int | None = None
     fmt: str = "text"
+    compare: list[str] | None = None  # two runs: ids, `last` or `previous`
+    runs_only: bool = False  # leave out the lags, which read every score
 
 
 @dataclass
@@ -584,6 +619,8 @@ class ApplyNearRequest:
     key: str = ""
     min_similarity: float = 0.85
     keys: list[str] | None = None
+    #: ``namespace.key`` -> the text shown in the preview; a text that changed since is not written.
+    expected: dict[str, str] | None = None
     dry_run: bool = False
     confirm: bool = False
 
@@ -597,6 +634,8 @@ class FindReplaceRequest:
     namespaces: list[str] | None = None
     case_sensitive: bool = False
     keys: list[str] | None = None
+    #: ``namespace.key`` -> the text shown in the preview; a text that changed since is not written.
+    expected: dict[str, str] | None = None
     dry_run: bool = False
     confirm: bool = False
 

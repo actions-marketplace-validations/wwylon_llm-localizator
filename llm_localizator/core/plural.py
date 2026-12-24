@@ -1,141 +1,122 @@
 """Map a number to a CLDR plural category.
 
-``core/cldr.py`` lists category names. This module is the selection rule.
-No I/O. Rules cover the locales this package already names; anything else
-uses the English one/other split.
+The rules are data (``plural_rules.py``, CLDR 49); this module evaluates them. No I/O. A language without a rule uses the
+English one/other split.
 """
 
 from __future__ import annotations
 
 import math
+import re
 from decimal import Decimal
+from functools import lru_cache
 
 from .locale_code import base_language
+from .plural_rules import PLURAL_RULES
 
-__all__ = ["plural_operands", "plural_category", "sample_numbers"]
+__all__ = ["cldr_categories", "plural_operands", "plural_category", "sample_numbers"]
+
+_ORDER = ("zero", "one", "two", "few", "many", "other")
+#: ``n % 100 != 11..19,71``: operand, modulus, "is" or "is not", list of numbers and ranges.
+_RELATION = re.compile(r"([nivft])(?: % (\d+))? (!?=) ([\d.,]+)")
+#: Portuguese outside Brazil follows the European rule.
+_REGION_AS = {"pt-ao": "pt-pt", "pt-mz": "pt-pt"}
 
 
 def plural_operands(n: int | float) -> tuple[int, int]:
     """Return ``(i, v)``: absolute integer digits, and visible fraction digits."""
+    i, v, _f = _digits(n)
+    return i, v
+
+
+def _digits(n: int | float) -> tuple[int, int, int]:
+    """CLDR operands ``i``, ``v`` and ``f`` (the fraction digits as a number). Trailing zeros are not visible."""
     if isinstance(n, bool) or not isinstance(n, (int, float)):
         raise TypeError(f"plural operand must be a number, got {n!r}")
     if isinstance(n, int):
-        return abs(n), 0
+        return abs(n), 0, 0
     if not math.isfinite(n):
-        return 0, 0
+        return 0, 0, 0
     # Decimal parses exponent notation (1e-7, 1.5e-07) into visible digits.
-    dec = Decimal(repr(float(n))).normalize()
+    dec = abs(Decimal(repr(float(n))).normalize())
     exp = dec.as_tuple().exponent
-    return abs(int(dec)), max(0, -exp) if isinstance(exp, int) else 0
+    v = max(0, -exp) if isinstance(exp, int) else 0
+    return int(dec), v, int((dec - int(dec)).scaleb(v))
 
 
-def _lang(locale: str) -> str:
-    return base_language((locale or "en").replace("_", "-")).lower() or "en"
+_Relation = tuple[str, int, bool, tuple[tuple[int, int], ...]]
 
 
-def _is_pt_pt(locale: str) -> bool:
-    return (locale or "").replace("_", "-").lower() in {"pt-pt", "pt-ao", "pt-mz"}
+@lru_cache(maxsize=None)
+def _parsed(rule: str) -> tuple[tuple[_Relation, ...], ...]:
+    """``a and b or c`` as a list of alternatives, each a list of relations that must all hold."""
+    out = []
+    for alternative in rule.split(" or "):
+        relations = []
+        for part in alternative.split(" and "):
+            m = _RELATION.fullmatch(part.strip())
+            if m is None:
+                raise ValueError(f"unknown plural rule: {part!r}")
+            ranges = []
+            for item in m.group(4).split(","):
+                low, _dots, high = item.partition("..")
+                ranges.append((int(low), int(high or low)))
+            relations.append((m.group(1), int(m.group(2) or 0), m.group(3) == "=", tuple(ranges)))
+        out.append(tuple(relations))
+    return tuple(out)
+
+
+def _rules(locale: str | None) -> dict[str, str]:
+    code = (locale or "en").replace("_", "-").lower()
+    code = _REGION_AS.get(code, code)
+    found = PLURAL_RULES.get(code)
+    if found is None:
+        found = PLURAL_RULES.get(base_language(code).lower())
+    return PLURAL_RULES["en"] if found is None else found
+
+
+def cldr_categories(locale: str | None) -> tuple[str, ...]:
+    """The plural categories of *locale* in CLDR order."""
+    rules = _rules(locale)
+    return tuple(c for c in _ORDER if c in rules or c == "other")
 
 
 def plural_category(locale: str, n: int | float) -> str:
     """CLDR plural category for *n* in *locale*."""
-    i, v = plural_operands(n)
-    lang = _lang(locale)
-    if lang == "pl":
-        if v == 0 and i == 1:
-            return "one"
-        if v == 0 and i % 10 in (2, 3, 4) and i % 100 not in (12, 13, 14):
-            return "few"
-        if v == 0 and (
-            (i % 10 in (0, 1) and i != 1)
-            or i % 10 in (5, 6, 7, 8, 9)
-            or i % 100 in (12, 13, 14)
-        ):
-            return "many"
-        return "other"
-    if lang in {"ru", "uk", "be"}:
-        if v == 0 and i % 10 == 1 and i % 100 != 11:
-            return "one"
-        if v == 0 and i % 10 in (2, 3, 4) and i % 100 not in (12, 13, 14):
-            return "few"
-        if v == 0 and (i % 10 == 0 or i % 10 in (5, 6, 7, 8, 9) or i % 100 in range(11, 15)):
-            return "many"
-        return "other"
-    if lang in {"hr", "sr", "bs"}:
-        # CLDR hr/sr/bs: one / few / other (no many).
-        if v == 0 and i % 10 == 1 and i % 100 != 11:
-            return "one"
-        if v == 0 and i % 10 in (2, 3, 4) and i % 100 not in (12, 13, 14):
-            return "few"
-        return "other"
-    if lang in {"cs", "sk"}:
-        if v == 0 and i == 1:
-            return "one"
-        if v == 0 and i in (2, 3, 4):
-            return "few"
-        if v != 0:
-            return "many"
-        return "other"
-    if lang == "sl":
-        rem = i % 100
-        if v == 0 and rem == 1:
-            return "one"
-        if v == 0 and rem == 2:
-            return "two"
-        if (v == 0 and rem in (3, 4)) or v != 0:
-            return "few"
-        return "other"
-    if lang == "ro":
-        if v == 0 and i == 1:
-            return "one"
-        if v != 0 or n == 0 or (n != 1 and i % 100 in range(1, 20)):
-            return "few"
-        return "other"
-    if lang == "ar":
-        if n == 0:
-            return "zero"
-        if n == 1:
-            return "one"
-        if n == 2:
-            return "two"
-        if v == 0 and i % 100 in range(3, 11):
-            return "few"
-        if v == 0 and i % 100 in range(11, 100):
-            return "many"
-        return "other"
-    if lang == "he":
-        if v == 0 and i == 1:
-            return "one"
-        if v == 0 and i == 2:
-            return "two"
-        if v == 0 and i > 10 and i % 10 == 0:
-            return "many"
-        return "other"
-    if lang in {"zh", "ja", "ko", "th", "vi", "id", "ms"}:
-        return "other"
-    if lang in {"fr", "hy", "ff"} or (lang == "pt" and not _is_pt_pt(locale)):
-        # CLDR: zero and one are both "one" (0 and 1,x).
-        return "one" if i in (0, 1) else "other"
-    if lang in {"hi", "bn", "gu", "kn", "zu", "am", "fa"}:
-        return "one" if i == 0 or (v == 0 and i == 1) or n == 1 else "other"
-    if v == 0 and i == 1:
-        return "one"
+    i, v, f = _digits(n)
+    # ``n`` with a fraction equals no whole number: -1 matches nothing the rules list.
+    operands = {"n": i if v == 0 else -1, "i": i, "v": v, "f": f, "t": f}
+    for category, rule in _rules(locale).items():
+        for alternative in _parsed(rule):
+            if all(_holds(operands[name], mod, wanted, ranges) for name, mod, wanted, ranges in alternative):
+                return category
     return "other"
+
+
+def _holds(value: int, mod: int, wanted: bool, ranges: tuple[tuple[int, int], ...]) -> bool:
+    if value >= 0 and mod:
+        value %= mod
+    return any(low <= value <= high for low, high in ranges) is wanted
+
+
+@lru_cache(maxsize=None)
+def _samples(locale: str) -> tuple[int | float, ...]:
+    """The smallest everyday number of each category, whole numbers first."""
+    left = set(cldr_categories(locale))
+    out: list[int | float] = []
+    for n in (*range(1, 21), 0, 100, 1.5):
+        category = plural_category(locale, n)
+        if category in left:
+            left.discard(category)
+            out.append(n)
+    return tuple(out)
 
 
 def sample_numbers(locale: str) -> list[int | float]:
     """Numbers that exercise the categories a reviewer should see."""
-    lang = _lang(locale)
-    if lang == "pl":
-        return [1, 2, 5, 1.5]
+    lang = base_language((locale or "en").replace("_", "-")).lower() or "en"
     if lang == "ar":
         return [0, 1, 2, 3, 11, 100]
-    if lang in {"ru", "uk", "cs", "sk"}:
-        return [1, 2, 5, 1.5]
-    if lang == "sl":
-        return [1, 2, 3, 5]
-    if lang in {"hr", "ro"}:
-        return [1, 2, 5]
-    if lang in {"zh", "ja", "ko", "th", "vi", "id"}:
+    if cldr_categories(locale) == ("other",):
         return [1, 5]
-    return [1, 2]
+    return list(_samples(locale or "en"))

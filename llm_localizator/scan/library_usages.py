@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import re
 
-from .base import ScanResult, Usage
+from .base import ScanResult, Usage, line_number
 
 __all__ = ["add_library_usages", "library_usages"]
 
@@ -42,7 +42,7 @@ _JS_ATTR = re.compile(r"""\b(?:i18nKey|keypath)\s*=\s*(?:\{\s*)?""" + _Q)
 
 _WP_SIMPLE = ("__", "_e", "esc_html__", "esc_html_e", "esc_attr__", "esc_attr_e")
 _WP_CONTEXT = ("_x", "_ex", "esc_html_x", "esc_attr_x")
-_PHP_STR = r"""(?:'((?:\\.|[^'\\])*)'|"((?:\\.|[^"\\])*)")"""
+_PHP_STR = r"""(?:'((?:\\.|[^'\\\n])*)'|"((?:\\.|[^"\\\n])*)")"""
 _PHP_CALL = re.compile(r"""(?<![\w>$:])(@?[A-Za-z_]+)\(\s*""" + _PHP_STR + r"""\s*(?:,\s*""" + _PHP_STR
                        + r""")?\s*(?:,\s*""" + _PHP_STR + r""")?""")
 _LARAVEL = ("__", "trans", "trans_choice", "@lang")
@@ -78,18 +78,31 @@ _DJANGO_TAG = re.compile(r"""\{%-?\s*(?:trans|translate)\s+""" + _PHP_STR)
 _JINJA_CALL = re.compile(r"""(?<![\w.])(?:_|gettext|ngettext)\(\s*""" + _PHP_STR)
 
 
-def _py_usages(lines: list[str]) -> list[tuple[int, str, str]]:
-    out: list[tuple[int, str, str]] = []
-    for lineno, line in enumerate(lines, 1):
-        for m in _PY_SIMPLE.finditer(line):
-            text = _php_text(m.group(1), m.group(2))
-            if text:
-                out.append((lineno, "", text))
-        for m in _PY_CONTEXT.finditer(line):
-            context, text = _php_text(m.group(1), m.group(2)), _php_text(m.group(3), m.group(4))
-            if context and text:
-                out.append((lineno, "", f"{context}\x04{text}"))
-    return out
+class _Found:
+    """Usages of one file. The patterns run over the whole text, so a call spread over several lines is one match; the
+    line reported is the one where the call begins."""
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+        self.rows: list[tuple[int, str, str]] = []
+
+    def add(self, m: re.Match, namespace: str, key: str) -> None:
+        self.rows.append((line_number(self.text, m.start()), namespace, key))
+
+    def in_order(self) -> list[tuple[int, str, str]]:
+        return sorted(self.rows, key=lambda row: row[0])
+
+
+def _py_usages(text: str) -> list[tuple[int, str, str]]:
+    out = _Found(text)
+    for m in _PY_SIMPLE.finditer(text):
+        if key := _php_text(m.group(1), m.group(2)):
+            out.add(m, "", key)
+    for m in _PY_CONTEXT.finditer(text):
+        context, key = _php_text(m.group(1), m.group(2)), _php_text(m.group(3), m.group(4))
+        if context and key:
+            out.add(m, "", f"{context}\x04{key}")
+    return out.in_order()
 
 
 def _php_text(single: str | None, double: str | None) -> str | None:
@@ -100,90 +113,88 @@ def _php_text(single: str | None, double: str | None) -> str | None:
     return None
 
 
-def _js_usages(lines: list[str]) -> list[tuple[int, str, str]]:
-    namespaces: list[str] = []
-    for line in lines:
-        namespaces += _I18NEXT_NS.findall(line)
+def _js_usages(text: str) -> list[tuple[int, str, str]]:
+    namespaces = _I18NEXT_NS.findall(text)
     # ``m.mount(`` and a stray backtick are everywhere: read these forms only in files that import the library.
-    whole = "\n".join(lines)
-    tagged = (_JS_TAGGED,) if "@lingui" in whole else ()
-    paraglide = (_PARAGLIDE, _PARAGLIDE_INDEX) if "paraglide" in whole else ()
+    tagged = (_JS_TAGGED,) if "@lingui" in text else ()
+    paraglide = (_PARAGLIDE, _PARAGLIDE_INDEX) if "paraglide" in text else ()
     default_ns = namespaces[0] if len(set(namespaces)) == 1 else None
-    out: list[tuple[int, str, str]] = []
-    for lineno, line in enumerate(lines, 1):
-        for rx in (_JS_CALL, _JS_ATTR):
-            for m in rx.finditer(line):
-                if m.group("q") == "`" and "${" in m.group("key"):
-                    continue
-                key = m.group("key")
-                if ":" in key and not key.startswith(":") and " " not in key:
-                    ns, bare = key.split(":", 1)
-                    out.append((lineno, ns, bare))
-                elif default_ns is not None:
-                    out.append((lineno, default_ns, key))
-                else:
-                    out.append((lineno, "", key))
-        for rx in (_NGX_PIPE, _NGX_CALL):
-            out += [(lineno, "", m.group(2)) for m in rx.finditer(line)]
-        for rx in (*tagged, _JS_TRANS_CHILD):
-            out += [(lineno, "", " ".join(m.group(1).split())) for m in rx.finditer(line) if m.group(1).strip()]
-        for rx in paraglide:
-            out += [(lineno, "", m.group(1)) for m in rx.finditer(line)]
-    return out
-
-
-def _php_usages(lines: list[str]) -> list[tuple[int, str, str]]:
-    out: list[tuple[int, str, str]] = []
-    for lineno, line in enumerate(lines, 1):
-        for m in _PHP_CALL.finditer(line):
-            fn = m.group(1)
-            first = _php_text(m.group(2), m.group(3))
-            second = _php_text(m.group(4), m.group(5))
-            third = _php_text(m.group(6), m.group(7))
-            if not first:
+    out = _Found(text)
+    for rx in (_JS_CALL, _JS_ATTR):
+        for m in rx.finditer(text):
+            if m.group("q") == "`" and "${" in m.group("key"):
                 continue
-            if fn in _WP_SIMPLE and second:
-                out.append((lineno, second, first))
-            elif fn in _WP_CONTEXT and second and third:
-                out.append((lineno, third, f"{second}\x04{first}"))
-            elif fn in _LARAVEL:
-                out.append((lineno, "", first))
-        for m in _WP_PLURAL.finditer(line):
-            single, domain = _php_text(m.group(1), m.group(2)), _php_text(m.group(5), m.group(6))
-            if single and domain:
-                out.append((lineno, domain, single))
-        for m in _SYMFONY_PHP.finditer(line):
-            key, domain = _php_text(m.group(1), m.group(2)), _php_text(m.group(3), m.group(4))
-            if key:
-                out.append((lineno, domain or "messages", key))
-    return out
+            key = m.group("key")
+            if ":" in key and not key.startswith(":") and " " not in key:
+                out.add(m, *key.split(":", 1))
+            else:
+                out.add(m, default_ns or "", key)
+    for rx in (_NGX_PIPE, _NGX_CALL):
+        for m in rx.finditer(text):
+            out.add(m, "", m.group(2))
+    for rx in (*tagged, _JS_TRANS_CHILD):
+        for m in rx.finditer(text):
+            if m.group(1).strip():
+                out.add(m, "", " ".join(m.group(1).split()))
+    for rx in paraglide:
+        for m in rx.finditer(text):
+            out.add(m, "", m.group(1))
+    return out.in_order()
 
 
-def _template_usages(lines: list[str]) -> list[tuple[int, str, str]]:
-    out: list[tuple[int, str, str]] = []
-    for lineno, line in enumerate(lines, 1):
-        out += [(lineno, "", m.group(1)) for m in _HUGO.finditer(line)]
-        for rx in (_DJANGO_TAG, _JINJA_CALL):
-            out += [(lineno, "", text) for m in rx.finditer(line) if (text := _php_text(m.group(1), m.group(2)))]
-        out += [(lineno, "", m.group(2)) for m in _NGX_PIPE.finditer(line)]
-        out += [(lineno, m.group(3) or "messages", m.group(2)) for m in _TWIG.finditer(line)]
-        out += [(lineno, "", m.group(1)) for m in _JEKYLL.finditer(line)]
-        for m in _GHOST.finditer(line):
-            out.append((lineno, "", (m.group(1) or m.group(2)).replace('\\"', '"').replace("\\'", "'")))
-    return out
+def _php_usages(text: str) -> list[tuple[int, str, str]]:
+    out = _Found(text)
+    for m in _PHP_CALL.finditer(text):
+        fn = m.group(1)
+        first = _php_text(m.group(2), m.group(3))
+        second = _php_text(m.group(4), m.group(5))
+        third = _php_text(m.group(6), m.group(7))
+        if not first:
+            continue
+        if fn in _WP_SIMPLE and second:
+            out.add(m, second, first)
+        elif fn in _WP_CONTEXT and second and third:
+            out.add(m, third, f"{second}\x04{first}")
+        elif fn in _LARAVEL:
+            out.add(m, "", first)
+    for m in _WP_PLURAL.finditer(text):
+        single, domain = _php_text(m.group(1), m.group(2)), _php_text(m.group(5), m.group(6))
+        if single and domain:
+            out.add(m, domain, single)
+    for m in _SYMFONY_PHP.finditer(text):
+        key, domain = _php_text(m.group(1), m.group(2)), _php_text(m.group(3), m.group(4))
+        if key:
+            out.add(m, domain or "messages", key)
+    return out.in_order()
+
+
+def _template_usages(text: str) -> list[tuple[int, str, str]]:
+    out = _Found(text)
+    for rx in (_HUGO, _JEKYLL):
+        for m in rx.finditer(text):
+            out.add(m, "", m.group(1))
+    for rx in (_DJANGO_TAG, _JINJA_CALL):
+        for m in rx.finditer(text):
+            if key := _php_text(m.group(1), m.group(2)):
+                out.add(m, "", key)
+    for m in _NGX_PIPE.finditer(text):
+        out.add(m, "", m.group(2))
+    for m in _TWIG.finditer(text):
+        out.add(m, m.group(3) or "messages", m.group(2))
+    for m in _GHOST.finditer(text):
+        out.add(m, "", (m.group(1) or m.group(2)).replace('\\"', '"').replace("\\'", "'"))
+    return out.in_order()
 
 
 def library_usages(rel: str, lines: list[str]) -> list[tuple[int, str, str]]:
     """``(line, namespace, key)`` for every literal key reference in one file."""
     low = rel.lower()
-    if low.endswith(_PY_SUFFIXES):
-        return _py_usages(lines)
-    if low.endswith(_PHP_SUFFIXES):
-        return _php_usages(lines)
-    if low.endswith(_JS_SUFFIXES):
-        return _js_usages(lines)
-    if low.endswith(_TEMPLATE_SUFFIXES):
-        return _template_usages(lines)
+    for suffixes, read in (
+        (_PY_SUFFIXES, _py_usages), (_PHP_SUFFIXES, _php_usages), (_JS_SUFFIXES, _js_usages),
+        (_TEMPLATE_SUFFIXES, _template_usages),
+    ):
+        if low.endswith(suffixes):
+            return read("\n".join(lines))
     return []
 
 

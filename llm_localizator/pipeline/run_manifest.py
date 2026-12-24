@@ -10,6 +10,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from ..catalog.budget import all_spent_here
 from ..catalog.io import atomic_write_text
 from ..catalog.state import now_iso, parse_translated_at
 from ..catalog.io import read_json
@@ -46,6 +47,9 @@ class RunManifest:
     finished_at: str | None = None
     wall_s: float | None = None
     metrics: dict[str, Any] = field(default_factory=dict)
+    #: Scores, coverage and cost at the end of the run (ADR-203). Empty in records of older versions.
+    outcome: dict[str, Any] = field(default_factory=dict)
+    spent_before: dict[str, tuple[float, int]] = field(default_factory=dict, repr=False, compare=False)
     _t0: float = field(default=0.0, repr=False, compare=False)
 
     @classmethod
@@ -70,6 +74,7 @@ class RunManifest:
             source_locale=source_locale,
         )
         manifest._t0 = time.perf_counter()
+        manifest.spent_before = all_spent_here()
         return manifest
 
     def bump(self, key: str, n: int = 1) -> None:
@@ -148,6 +153,7 @@ class RunManifest:
         path = directory / f"{self.run_id}.json"
         payload = self.to_dict()
         payload.pop("_t0", None)
+        payload.pop("spent_before", None)
         atomic_write_text(
             path, json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
         )

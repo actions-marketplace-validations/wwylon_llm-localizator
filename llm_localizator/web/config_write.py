@@ -27,7 +27,7 @@ def write_config_atomically(path: Path, new_text: str) -> str | None:
         atomic_write_text(probe, text)
         try:
             load_config(probe)
-        except Exception as exc:  # ConfigError and TOML errors alike
+        except Exception as exc:  # ConfigError and TOML errors alike  # noqa: BLE001
             message = str(exc).replace(str(probe.resolve()), str(path))
             return message.replace(str(probe), str(path))
         atomic_write_text(path, text)

@@ -186,7 +186,7 @@ def _export_catalog(cfg: ProjectConfig, sha: str):
             shutil.rmtree(root_tmp, ignore_errors=True)
             if root_tmp in _EXPORT_DIRS:
                 _EXPORT_DIRS.remove(root_tmp)
-        except Exception:
+        except Exception:  # noqa: BLE001
             pass
     _EXPORTS[key] = (tmp, catalog)
     return catalog

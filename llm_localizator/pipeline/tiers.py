@@ -28,7 +28,7 @@ def tier_for(cfg: ProjectConfig, notes: ContextNotes, namespace: str, key: str) 
     """A per-key context tier wins, then the first matching ``[quality.tiers]`` glob."""
     try:
         explicit = notes.tier(namespace, key)
-    except Exception:  # a broken context file yields no override; doctor reports it
+    except Exception:  # a broken context file yields no override; doctor reports it  # noqa: BLE001
         explicit = None
     if explicit:
         return explicit

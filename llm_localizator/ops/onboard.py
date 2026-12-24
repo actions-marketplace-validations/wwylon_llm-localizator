@@ -78,8 +78,7 @@ def op_onboard(
                                   approach=approach, no_register=no_register))
         lines += res.lines
         if not res.ok:
-            return OpResult(ok=False, exit_code=res.exit_code, command="onboard",
-                            summary=res.summary, lines=lines)
+            return OpResult.fail("onboard", res.summary, exit_code=res.exit_code, lines=lines)
     elif approach:
         _write_approach(path, approach)
         lines.append(f"approach: {approach}")

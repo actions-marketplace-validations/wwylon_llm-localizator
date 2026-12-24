@@ -20,7 +20,7 @@ MAX_TEXT = 2000
 
 
 def _fail(summary: str) -> OpResult:
-    return OpResult(ok=False, exit_code=64, command="discuss", summary=summary, lines=[summary])
+    return OpResult.fail("discuss", summary, exit_code=64, lines=[summary])
 
 
 def _row(thread: dict) -> dict:

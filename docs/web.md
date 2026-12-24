@@ -196,6 +196,13 @@ Agent / Cursor edits should call save with `"provider": "agent"` (and optional
 (ADR-19). Filters include `provider_local`, `provider_cloud`, `provider_agent`,
 `provider_human`, and `provider_import`.
 
+## Unsaved text and other writers
+
+Text you typed but did not save stays in that browser tab when you change the tab, the language, the page of the list or
+the screen. Closing the browser tab drops it. The list follows the files: after a git pull, a queued job or a hand edit it
+shows the new texts on the next refresh. When someone else changed a text you are editing, saving shows their text and
+writes nothing; save again to replace it. *Approve* refuses a text that was not the one on your screen (ADR-195).
+
 ## Adding a locale
 
 Click **+ Locale** in the header to open the add-locale modal. Enter a locale
@@ -299,6 +306,10 @@ in-process callers pass `ROLE_ADMIN`. Review comments and tickets are authored b
 the signed-in username, never by the request body. Invalid locale or namespace in
 a write is HTTP 400.
 
+**Request bodies of `/api/ops/*` and retranslate** are read in one place (`ops/request_reader.py`), the same for the web and MCP.
+A list may be written as a list or as one text (`"de"`, `"de,pl"`). A yes/no value may be `true`/`false` or that word as
+text. Any other value is HTTP 400 with the name of the field. `write`, `repair` and `translate` count as yes only when they are a real `true`.
+
 **No build step.** Stdlib `http.server` plus one inlined HTML string. The page
 itself loads offline. Ops → status on a remote collection is the exception: that
 command calls the content API from this machine.
@@ -370,6 +381,14 @@ After Ops → adopt / import / migrate-state, overview cards refresh from disk a
 
 **Sync** on Home counts translations written outside the app (`reconcile`): it shows a preview, then records
 them. **Reports → History** lists what was run on the project, from the web and the CLI (Admin and Supervisor).
+Above it stand the last 10 translation, improve and review runs, and older ones that can still be undone, with their score and cost. Tick two to **compare** them, or press
+**Undo** next to one: you see which texts come back and which stay because somebody changed or approved them later, and nothing
+changes until you confirm (ADR-201, ADR-203).
+
+**Operations → preview** shows what a translate run would do and what it can cost at most. **Translate exactly these** then opens
+the translate form for just those texts, and the cost question prices just those (ADR-200). In the editor, **Why this status?**
+says whether the next run translates the text and why (ADR-199). **Reports → Usage & costs** lists paid cloud batches whose answers
+are not saved yet, when there are any.
 If you ran `llm-localizator adopt` from the CLI while the UI was open, click **↺**
 in the header (or `POST /api/reload`) so sidecars re-read `.state`.
 
@@ -654,7 +673,7 @@ The page is a thin client over these endpoints:
 
 | `POST /api/translate-enabled` | `{project, enabled}` → pause/resume translate |
 | `GET /api/history?project=&locale=&namespace=&key=` | translation history for one key; each event may include `provider`, `trigger` (`tm-hit`, `translate`, …), `quality_score`, and optional `candidates: [{model, score, provider}]` from dual-model ensemble (ADR-21) |
-| `POST /api/verify` | mark a key verified |
+| `POST /api/verify` | mark a key verified. `expectedValue`: the text the person saw; HTTP 409 with `current` when it is another one now (ADR-195). Many at once: `items: [{namespace, key, expectedValue}]`, at most 200, with `locale`; the answer has one entry per item in `results`. `POST /api/lock` takes `items` too |
 | `POST /api/revert` | restore a previous value from history (`prev`) |
 | `POST /api/context` | save a context note for a key |
 | `GET /overlay.js`, `GET /overlay.css` | Translator overlay static assets (also served with CORS for consumer injection) |

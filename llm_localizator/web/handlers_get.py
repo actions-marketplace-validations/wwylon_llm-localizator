@@ -132,7 +132,7 @@ class GetRoutesMixin(ReportRoutesMixin, TmRoutesMixin, ConfigRoutesMixin):
         st = self._state(one("project", self.default_project))
         try:
             default_model = st.cfg.model_for("default")
-        except Exception:
+        except Exception:  # noqa: BLE001
             default_model = getattr(st.cfg, "model", "llama3.2") or "llama3.2"
         base = (st.cfg.provider.url or "http://127.0.0.1:11434").rstrip("/")
         # Shared soft cache with provider-status (same Ollama /api/tags).

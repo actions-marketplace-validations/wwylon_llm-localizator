@@ -17,7 +17,7 @@ from datetime import datetime, timedelta, timezone
 
 from ..catalog import catalog_for
 from ..catalog.history import HistoryEvent
-from ..catalog.mutation_lock import project_mutation_lock
+from ..catalog.mutation_lock import lock_when
 from ..catalog.provenance import provider_of
 from ..catalog.state import is_locked, is_verified, now_iso, parse_translated_at
 from ..core.script_checks import foreign_script_hard_gate, latin_leftover_issues
@@ -75,11 +75,19 @@ def _broken_keys(cfg: ProjectConfig, catalog, locales: list[str], req: BulkClear
 
 
 def op_bulk_clear(cfg: ProjectConfig, req: BulkClearRequest) -> OpResult:
+    with lock_when(cfg, req.confirm and not req.dry_run):
+        return _bulk_clear(cfg, req)
+
+
+def _bulk_clear(cfg: ProjectConfig, req: BulkClearRequest) -> OpResult:
     days = req.purge_machine_older_than
     if not req.stale_to_source and days is None and not req.invalid and not req.latin_leftover:
-        return OpResult(ok=False, exit_code=64, command="bulk-clear",
-                        summary="pass --stale-to-source, --purge-machine-older-than DAYS, "
-                                "--invalid or --latin-leftover")
+        return OpResult.fail(
+            "bulk-clear",
+            "pass --stale-to-source, --purge-machine-older-than DAYS, "
+                                "--invalid or --latin-leftover",
+            exit_code=64,
+        )
     catalog = catalog_for(cfg)
     stores = provenance_stores(cfg)
     scope = resolve_namespaces(req.namespace, req.namespaces)
@@ -121,17 +129,16 @@ def op_bulk_clear(cfg: ProjectConfig, req: BulkClearRequest) -> OpResult:
     lines = [f"{loc}: {ns}.{key} ({why})" for loc, ns, key, why in todo[:50]]
     apply = req.confirm and not req.dry_run
     if apply and todo:
-        with project_mutation_lock(cfg):
-            for locale, ns, key, why in todo:
-                entry = stores.state.entry(locale, ns, key) or {}
-                value = catalog.load(locale, ns).get(key)
-                stores.state.drop(locale, ns, key)
-                stores.history.append(locale, HistoryEvent(
-                    ts=now_iso(), namespace=ns, key=key, prev=value, next=value or "",
-                    model=str(entry.get("model") or ""), status="missing",
-                    src_sha=str(entry.get("src_sha") or ""), trigger="bulk-clear",
-                ))
-            stores.state.save_all(sorted({loc for loc, *_ in todo}))
+        for locale, ns, key, why in todo:
+            entry = stores.state.entry(locale, ns, key) or {}
+            value = catalog.load(locale, ns).get(key)
+            stores.state.drop(locale, ns, key)
+            stores.history.append(locale, HistoryEvent(
+                ts=now_iso(), namespace=ns, key=key, prev=value, next=value or "",
+                model=str(entry.get("model") or ""), status="missing",
+                src_sha=str(entry.get("src_sha") or ""), trigger="bulk-clear",
+            ))
+        stores.state.save_all(sorted({loc for loc, *_ in todo}))
     verb = "cleared" if apply else "would clear"
     tail = "" if apply or not todo else " (add --confirm to apply)"
     return OpResult(

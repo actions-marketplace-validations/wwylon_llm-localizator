@@ -11,6 +11,7 @@ from urllib.parse import urlparse
 
 import tomlkit
 
+from ..core.provider_kinds import CLOUD_KINDS
 from ..catalog import canonical_formats
 from ..ops.permissions import DEFAULT_MATRIX, OPERATIONS, ROLES
 from ..projects.config import NamedProvider, ProjectConfig
@@ -22,6 +23,7 @@ _OP_CATEGORIES = {
     "validate": "Analysis",
     "status": "Analysis",
     "estimate-cost": "Analysis",
+    "preview": "Analysis",
     "scan": "Analysis",
     "discover": "Analysis",
     "agent-backlog": "Analysis",
@@ -496,7 +498,7 @@ def _bakeoff_allows_model_write(cfg: ProjectConfig) -> bool:
         if view.get("has_winner") and _fresh(str(view.get("reportText") or view.get("report") or "")):
             return True
         # Fall through to on-disk reports when the view only sets the flag.
-    except Exception:
+    except Exception:  # noqa: BLE001
         pass
     for base in (
         cfg.root / "experiments" / "quality_bakeoff",
@@ -713,7 +715,6 @@ def fetch_ollama_tags(base: str) -> tuple[list[str], str | None]:
 
 def _probe_provider(entry: NamedProvider, *, allow_cloud: bool) -> dict[str, Any]:
     """Status of one named provider. Short timeouts; never a paid call."""
-    import os
     from pathlib import Path
 
     kind = (entry.kind or "ollama").lower()
@@ -723,7 +724,7 @@ def _probe_provider(entry: NamedProvider, *, allow_cloud: bool) -> dict[str, Any
         if err is None:
             return {"status": "online", "models": models}
         return {"status": "offline", "models": [], "reason": "unreachable"}
-    if kind in {"openai", "anthropic", "deepseek", "deepl", "openai_compat"}:
+    if kind in CLOUD_KINDS:
         from ..providers.keys import candidate_vars, key_source
 
         env_map = {

@@ -24,12 +24,14 @@ def run(args: argparse.Namespace) -> int:
             model=args.model,
             last=args.last,
             fmt=args.fmt,
+            compare=args.compare,
+            runs_only=args.runs_only,
         ),
     )
 
     if args.fmt == "json":
         print(json.dumps(result.data, indent=2))
     else:
-        for line in result.lines:
+        for line in result.lines or [result.summary]:
             print(line)
     return result.exit_code

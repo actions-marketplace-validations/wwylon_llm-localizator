@@ -27,6 +27,16 @@ def _add_analytics(sub: argparse._SubParsersAction) -> None:
     an.add_argument("--locales", type=_csv, default=None, help="Locales for lag report")
     an.add_argument("--model", default=None, help="Filter by pinned model")
     an.add_argument("--last", type=int, default=None, help="Show only the N most recent runs")
+    an.add_argument("--compare", nargs=2, metavar=("A", "B"), default=None,
+                    help="Two runs side by side: score, coverage, cost, time. Run ids, `last` or `previous`")
+    an.add_argument("--runs-only", action="store_true", help="Only the runs: skip the lags, which read every score (faster)")
+
+    ba = sub.add_parser(
+        "batches",
+        help="Paid cloud batches that were sent and whose answers are not saved yet (read-only)",
+    )
+    add_project_args(ba)
+    ba.add_argument("--format", dest="fmt", choices=["text", "json"], default="text")
 
 
 def _add_watch(sub: argparse._SubParsersAction) -> None:

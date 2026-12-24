@@ -59,10 +59,15 @@ error, `130` interrupted.
 | `git-merge` | no | `git-merge` | Git merge driver: three-way merge of JSON catalogues key by key |
 | `agent-backlog` | no | `agent-backlog` | Prompt/JSON list of keys an AI agent should still translate |
 | `estimate-cost` | no | `estimate-cost` | Maximum USD for due strings on a cloud provider; no API call |
+| `preview` | no | `preview` | What a translate run would do: texts per language and why, and the most it can cost; saves the list for `translate --preview ID` |
+| `settings-schema` | no | — | Help for `.llm-localize.toml` in your editor (`--write`) |
+| `batches` | no | `batches` | Paid cloud batches whose answers are not saved yet, with estimated cost (read-only) |
+| `undo` | no | `undo` | Bring back the texts from before one run; later edits and approvals by people stay |
 | `compare` | no | `compare` | The same strings through up to 5 models (cloud or local) side by side, with validator results, a score and the cost for the whole scope; saves nothing (ADR-187) |
 | `mcp` | no | — | stdio MCP server for agents (`pip install llm_localizator[mcp]`) |
 | `agent-hardcoded` | no* | `agent-hardcoded` | Prompt of hardcoded source strings for an agent (writes nothing); `--status` = scan/en-XX readiness JSON |
 | `explain-scan` | no | `explain-scan` | Why the scanner did or did not report `FILE:LINE`: skip rules, file type, sink, tier, brand, directive, and the filter each literal failed (ADR-154) |
+| `explain-skip` | no | `explain-skip` | Why a text is or is not translated, per language, with what else is known about it |
 | `server-copy` | no | — | People-facing English in Python server code (`[scan] server_dirs`): exception details, `error`/`message` payload values, `flash()`; read-only (ADR-134) |
 | `glossary-learn` | no | — | Glossary proposals from repeated manual corrections (same word swap in 2+ keys); `--write` saves them for a person to confirm (ADR-135) |
 | `import-review` | yes | — | Apply the `decision` column of a `review-risk --format csv` sheet through `set --by human`; `--dry-run` (ADR-135) |
@@ -427,11 +432,12 @@ Catalogue files are never rewritten. Default locales are the active targets.
 Stamp keys that already have a non-empty target catalogue value but **no**
 state entry — typical after manual or Cursor edits to the JSON catalogues.
 Writes state / scores / history only (ADR-19 `provider=agent`); does **not**
-rewrite catalogue files or refresh stale keys.
+rewrite catalogue files or refresh stale keys. A value that is still equal to the source is
+not a translation: it is left alone and counted (`sameAsSource` in JSON). Translate it, or keep it as-is in the editor.
 
 | Flag | Purpose |
 |------|---------|
-| `--locales a,b` | Restrict (default: all targets, including frozen) |
+| `--locales a,b` | Restrict (default: all active targets; a frozen language only when it is named) |
 | `--namespace NAME` | Restrict to one namespace |
 | `--limit N` | Cap how many keys to stamp |
 | `--dry-run` | Report without writing |
@@ -515,6 +521,81 @@ llm-localizator estimate-cost --locales pl
 llm-localizator translate --locales pl --keys app.hello
 ```
 
+`--preview ID` prices only the texts of an earlier `preview` that still wait.
+
+## `preview`
+
+What a translate run would do, before it does it. No model is called.
+
+```bash
+llm-localizator preview --locales pl,de
+llm-localizator translate --preview 926e26bc9ef3
+```
+
+For each language it prints how many texts would be translated and why (new, source changed, note changed), how many are left alone
+and why (locked, approved, a translation this tool did not write, …), some examples (`--limit`, default 5), and the most it
+can cost. With `--force` it counts what `translate --force` would do. `--format json` gives the same as data.
+
+The last line has an id. `translate --preview ID` works on exactly these texts. A text whose source changed since, or that
+was translated, locked or approved in the meantime, is left out and named. Give no other choice of texts with it (`--keys`,
+`--flagged`, …). With cloud mode `on_request` a preview counts as naming the texts; the limits in `[budget]` still hold. The newest
+50 previews are kept in the state directory.
+
+## `batches`
+
+A cloud batch is paid for when it is sent. When a run stops before the answers arrive, the batch goes on at the vendor.
+
+```bash
+llm-localizator batches
+```
+
+It lists each batch with its language, model, age, number of texts and estimated cost. The list comes from our own record; the
+vendor is not asked. The next `translate` for the same texts fetches the answers and does not pay again. Answers can be
+fetched for 28 days.
+
+## `settings-schema`
+
+```bash
+llm-localizator settings-schema            # what it would do
+llm-localizator settings-schema --write    # write .llm-localize.schema.json and name it in the settings file
+llm-localizator settings-schema --json     # print the schema
+```
+
+It also works while the settings file has a mistake. See
+[configuration.md](configuration.md#help-in-your-editor).
+
+## `undo`
+
+Bring back the texts from before one `translate`, `improve` or `review` run.
+
+```bash
+llm-localizator undo                        # which runs can be undone
+llm-localizator undo --run last             # what would change
+llm-localizator undo --run last --confirm   # do it
+```
+
+`--locales pl,de` or `--keys app.save,app.close` undo only a part. The text, its state, its score and its flag become what they were.
+A text that somebody changed, approved or locked after the run stays as it is and is counted. Texts that had no
+translation before the run have none again. The translation memory forgets the run's texts, so the next run does not
+bring them back.
+
+An undo is a run as well: `undo --run last --confirm` again takes it back. The newest 30 runs can be undone, also a run that was
+killed half-way. Runs from before this version, approvals without a new text, and money spent cannot be undone. Edits made
+by people are not runs; open the history of the text for those.
+
+## `explain-skip`
+
+Why one text is or is not translated, for each language:
+
+```bash
+llm-localizator explain-skip --key app.save
+llm-localizator explain-skip --key app.save --locales pl --format json
+```
+
+It gives the same answer as a run, because both ask the same rule. It also says when the text was rejected in a review, flagged,
+scored under the limit, edited outside the tool, or has a draft waiting, and what the last step in its history was. Without
+`--key` it lists the texts that your settings leave out (`--namespace`, `--limit`). It changes nothing.
+
 ## `mcp`
 
 stdio MCP server so an agent can estimate, request keys, or localize due
@@ -566,7 +647,7 @@ This is the **static** half of hardcoded detection. Pair it with the visual
 | Flag | Purpose |
 |------|---------|
 | `--adapter NAME` | Override `[scan] adapter` |
-| `--limit N` | Cap source files |
+| `--limit N` | Cap source files. A limited report is never stored as the project's report |
 | `--format prompt\|json\|sarif` | Paste-ready markdown (default), JSON, or SARIF 2.1.0 (one `hardcoded-string` result per hit) |
 | `--show-low` | Include low-confidence bare literals (default report is high+medium) |
 | `--llm` | Optional local-model second pass. Off by default. Slow. |
@@ -575,7 +656,7 @@ This is the **static** half of hardcoded detection. Pair it with the visual
 | `--status` | Print scan-cache / en-XX readiness JSON (`next[]` hints); no rescan |
 | `--changed-only` | Scan only files changed in git (working tree + staged) |
 | `--since REF` | With `--changed-only`, also include files changed since this git ref; a ref git does not know is an error |
-| `--paths FILE…` | Scan only these source files (relative to the project root) |
+| `--paths FILE…` | Scan only these source files (relative to the project root). Also works for a queued run |
 
 Literal languages (Go, Python, TypeScript, ...) are included. A member named like its own
 label, `SAVE: "Save"`, is reported at medium confidence. Helper sinks
@@ -803,7 +884,7 @@ what the blueprint invokes — see [taskqueue-integration.md](taskqueue-integrat
 | `--batch-size N` | Keys per request (default 10) |
 | `--force` | Retranslate keys that are already up to date |
 | `--flagged` | Only keys flagged through the dev overlay |
-| `--sync` | Cloud: one synchronous request per batch instead of Message Batches. Full price, no wait; use for small or urgent runs |
+| `--sync` | Cloud: one synchronous request per batch instead of Message Batches. Full price, no wait; use for small or urgent runs. Texts in a batch that is still running are paid a second time |
 | `--only-missing` | Only keys whose target value is absent or empty. Existing translations are never touched |
 | `--keys-file PATH` | Explicit keys read from a file (one per line or comma-separated, `#` comments ignored, `-` reads stdin); merged with `--keys`. Use it instead of a very long `--keys` |
 | `--tag TAG` | Only keys whose context note carries this tag; repeat or comma-separate for several (any match). Tags are set in the editor's key panel or as `"tags": ["checkout"]` in the context file, and never make a translation stale ([ADR-75](decisions/ADR-75-tag-runs.md)) |
@@ -868,6 +949,9 @@ Section-level Markdown translation for long documents.
 | `--dry-run` | |
 | `--draft-edits` | Print a minimal-edit draft (diff) for each changed section; runs the model, writes nothing. Needs the old English kept in the document state, so sections translated before C-047 get no draft until retranslated once |
 
+Blank parts are copied, never sent to the model. When a person edits the translation during the run, their file is
+kept, the run exits with 1, and the next run reuses the finished sections.
+
 Only sections whose source changed are retranslated, and the previous
 translation of a section is offered to the model as an update target so wording
 stays stable. **If any section fails, the entire locale file is deleted** so the
@@ -893,6 +977,9 @@ the same one.
 A correction is only accepted if it passes the same validation as an original
 translation. A reviewer that "fixes" a string by dropping a placeholder is not
 trusted over the validator.
+
+The project is not locked while the model works. An answer about a text that someone changed meanwhile is dropped and
+counted (`changed` in JSON); the edit stays.
 
 ---
 
@@ -1304,7 +1391,7 @@ llm-localizator find-replace --locale pl --find Konto --replace Profil
 llm-localizator find-replace --locale pl --find Konto --replace Profil --keys app.title --confirm
 ```
 
-Without `--keys` and `--confirm` it only lists matches (case-insensitive unless `--case-sensitive`). Each result is checked by the normal validator (placeholders, HTML, `maxChars`, glossary); verified and locked keys are skipped and shown with the reason. Writes happen under the project lock, are stamped as human edits and recorded in history with trigger `find-replace`.
+Without `--keys` and `--confirm` it only lists matches (case-insensitive unless `--case-sensitive`). Each result is checked by the normal validator (placeholders, HTML, `maxChars`, glossary); verified and locked keys are skipped and shown with the reason. Writes happen under the project lock, are stamped as human edits and recorded in history with trigger `find-replace`. The texts are read under that lock; in the web editor a text that changed after the preview is skipped (`changed since the preview`).
 
 ## `flag-source` and `source-review-queue`
 
@@ -1356,6 +1443,7 @@ Read-only summary of persisted run speed and verify/score lag (ADR-37). No LLM.
 ```bash
 llm-localizator analytics my-app
 llm-localizator analytics my-app --run-command translate --locale ar --last 5
+llm-localizator analytics my-app --compare previous last   # two runs side by side
 llm-localizator analytics my-app --format json
 ```
 
@@ -1367,6 +1455,8 @@ llm-localizator analytics my-app --format json
 | `--model NAME` | Filter by pinned model |
 | `--since ISO` | `started_at` lower bound |
 | `--last N` | Most recent N runs only |
+| `--compare A B` | Two runs side by side: score, coverage, cost, time. Ids (or their start), `last` or `previous` |
+| `--runs-only` | Only the runs: skip the lags, which read every score (faster) |
 | `--format text\|json` | |
 
 **Lag report** (no extra capture): median hours from `translated_at` to

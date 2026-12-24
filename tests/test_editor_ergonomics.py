@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from tests.editor_source import editor_source
-from pathlib import Path
 
 JS = editor_source()
 

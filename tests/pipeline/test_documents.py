@@ -74,8 +74,11 @@ def test_join_round_trips_content() -> None:
     assert join_sections(split_sections(DOC)) == DOC
 
 
-def test_join_skips_empty_sections() -> None:
-    assert join_sections(["a\n", "", "   ", "b\n"]) == "a\nb\n"
+def test_join_keeps_blank_sections() -> None:
+    """A dropped blank section shifted every later one against its source (code health A14)."""
+    text = "---\ntitle: x\n---\n\n## A\n\nBody.\n"
+    assert join_sections(split_sections(text)) == text
+    assert len(split_sections(text)) == 3
 
 
 # ---- first run -------------------------------------------------------------

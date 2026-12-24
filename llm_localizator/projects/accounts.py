@@ -320,7 +320,9 @@ class AccountStore:
         self._save_users(users)
         return {"ok": True, "user": user.to_public(), "first": first}
 
-    _DUMMY_HASH = hash_password("timing-equaliser")
+    #: Costs an unknown user the same check as a known one. Written out, not computed: computing it at import took a
+    #: tenth of a second or more at every start of the web server. No password can match it.
+    _DUMMY_HASH = f"{'scrypt2' if hasattr(hashlib, 'scrypt') else 'pbkdf2'}${'00' * 16}${'00' * _SCRYPT_DKLEN}"
 
     def _fail_key(self, username: str) -> tuple[str, str]:
         return (str(self.state_dir), username.strip().lower())
@@ -410,16 +412,6 @@ class AccountStore:
             self._sessions = sessions
             return None
         return self.find_by_id(rec.user_id)
-
-    def prune_expired_sessions(self) -> int:
-        """Rewrite sessions.json without expired rows. Returns how many were dropped."""
-        sessions = self._load_sessions()
-        now = time.time()
-        kept = {k: v for k, v in sessions.items() if v.expires_at >= now}
-        dropped = len(sessions) - len(kept)
-        if dropped:
-            self._save_sessions(kept)
-        return dropped
 
     def set_role(
         self,

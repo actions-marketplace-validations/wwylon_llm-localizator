@@ -36,3 +36,21 @@ def test_user_files_need_an_override(monkeypatch, tmp_path) -> None:
     files = {"uv.lock": b"x\n"}
     assert _run(monkeypatch, tmp_path, files) == 1
     assert _run(monkeypatch, tmp_path, files, {"ALLOW_USER_FILES": "1"}) == 0
+
+
+def test_package_code_is_type_checked(monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(pre_commit, "_types", lambda: ["type check failed"])
+    assert _run(monkeypatch, tmp_path, {"tests/a.py": b"x = 1\n"}) == 0
+    assert _run(monkeypatch, tmp_path, {"llm_localizator/a.py": b"x = 1\n"}) == 1
+
+
+def test_planning_files_stay_short_and_open() -> None:
+    names = ["plan/NOW.md", "plan/problems_open.md"]
+    good = {names[0]: "line\n" * pre_commit.NOW_MAX_LINES,
+            names[1]: "# open\n\n## F-1\n- **Status:** open; fixed in part\n"}
+    assert pre_commit.check_records(names, good.get) == []
+    bad = {names[0]: "line\n" * (pre_commit.NOW_MAX_LINES + 1),
+           names[1]: "# open\n\n## F-1\n- **Status:** fixed 2026-01-01\n\n## F-2\n- **Status:** open\n"}
+    problems = pre_commit.check_records(names, bad.get)
+    assert len(problems) == 2 and "F-1" in problems[1]
+    assert pre_commit.check_records(["README.md"], bad.get) == []

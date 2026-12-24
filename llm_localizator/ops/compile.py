@@ -22,8 +22,10 @@ class CompileRequest:
 
 def op_compile(cfg: ProjectConfig, req: CompileRequest) -> OpResult:
     if cfg.catalog_format not in ("po", "gettext"):
-        return OpResult(ok=False, exit_code=64, command="compile",
-                        summary=f"compile works on gettext catalogues; this project uses {cfg.catalog_format}")
+        return OpResult.fail(
+            "compile", f"compile works on gettext catalogues; this project uses {cfg.catalog_format}",
+            exit_code=64,
+        )
     wordpress = {"yes": True, "no": False}.get(req.wordpress,
                                                cfg.catalog_path.replace("\\", "/").startswith("languages/"))
     catalog = catalog_for(cfg)
@@ -44,7 +46,7 @@ def op_compile(cfg: ProjectConfig, req: CompileRequest) -> OpResult:
             files.append({"po": str(po), "locale": loc, "entries": res.entries, "skipped": res.skipped,
                           "written": [str(p) for p in res.written]})
     if not files:
-        return OpResult(ok=False, exit_code=1, command="compile", summary="no .po files to compile")
+        return OpResult.fail("compile", "no .po files to compile")
     written = sum(len(f["written"]) for f in files)
     return OpResult(ok=True, exit_code=0, command="compile",
                     summary=f"compiled {len(files)} .po file(s), wrote {written} file(s)",

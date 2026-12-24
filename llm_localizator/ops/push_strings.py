@@ -32,18 +32,12 @@ def op_push_strings(cfg: ProjectConfig, req: PushStringsRequest) -> OpResult:
     """Add or update source keys. Does not call a model (ADR-40)."""
     namespace = (req.namespace or "").strip()
     if not isinstance(req.strings, dict):
-        return OpResult(
-            ok=False, exit_code=64, command="push-strings",
-            summary="strings must be an object",
-        )
+        return OpResult.fail("push-strings", "strings must be an object", exit_code=64)
 
     catalog = catalog_for(cfg)
     # A flat catalogue (one file per locale) has the single namespace "" (same rule as web scope checks).
     if not namespace and "" not in catalog.namespaces():
-        return OpResult(
-            ok=False, exit_code=64, command="push-strings",
-            summary="namespace is required",
-        )
+        return OpResult.fail("push-strings", "namespace is required", exit_code=64)
     # Read, change and save under one lock: a key another person added or removed meanwhile stays as they left it
     # (code health O4).
     with nullcontext() if req.dry_run else project_mutation_lock(cfg):

@@ -7,6 +7,7 @@ from .base import LocaleProfile
 PROFILE = LocaleProfile(
     code="cs",
     name="Czech",
+    name_ending=3,
     stopwords=frozenset("a je se na pro není nebo jsou který podle tento jak už jen při zatím bez".split()),
     letters="áčďéěíňóřšťúůýž",
     plural_categories=("one", "few", "many", "other"),

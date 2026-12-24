@@ -65,7 +65,7 @@ def test_anthropic_default_is_haiku_5_5() -> None:
 def test_anthropic_sends_system_cache_control(monkeypatch) -> None:
     seen = {}
 
-    def fake_urlopen_json(req, timeout, kind):
+    def fake_urlopen_json(req, timeout, kind, **_kw):
         seen["body"] = json.loads(req.data.decode("utf-8"))
         seen["headers"] = dict(req.headers)
         return {
@@ -98,7 +98,7 @@ def test_anthropic_sends_system_cache_control(monkeypatch) -> None:
 def test_anthropic_complete_many_message_batches(monkeypatch, capsys) -> None:
     calls = {"create": 0, "status": 0, "results": 0}
 
-    def fake_urlopen_json(req, timeout, kind):
+    def fake_urlopen_json(req, timeout, kind, **_kw):
         url = getattr(req, "full_url", None) or req.get_full_url()
         if url.endswith("/messages/batches") and req.get_method() == "POST":
             calls["create"] += 1
@@ -162,7 +162,7 @@ def test_anthropic_complete_many_message_batches(monkeypatch, capsys) -> None:
 def test_openai_compat_meters_cached_tokens(monkeypatch) -> None:
     from llm_localizator.providers.openai_compat import OpenAICompatibleProvider
 
-    def fake_urlopen_json(req, timeout, kind):
+    def fake_urlopen_json(req, timeout, kind, **_kw):
         body = json.loads(req.data.decode("utf-8"))
         assert body["messages"][0]["role"] == "system"
         assert body["thinking"]["type"] == "disabled"
@@ -199,7 +199,7 @@ def test_openai_compat_meters_cached_tokens(monkeypatch) -> None:
 def test_openai_compat_rejects_length_finish_reason(monkeypatch) -> None:
     from llm_localizator.providers.openai_compat import OpenAICompatibleProvider
 
-    def fake_urlopen_json(req, timeout, kind):
+    def fake_urlopen_json(req, timeout, kind, **_kw):
         return {
             "choices": [{
                 "finish_reason": "length",
@@ -255,6 +255,7 @@ def test_deepl_translates_via_form(monkeypatch) -> None:
         seen["url"] = req.full_url
         body = req.data.decode("utf-8")
         seen["body"] = body
+        seen["key"] = req.get_header("Authorization")
         return _FakeResp({"translations": [{"text": "Cześć"}]})
 
     monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
@@ -266,6 +267,9 @@ def test_deepl_translates_via_form(monkeypatch) -> None:
     ))
     assert out == "Cześć"
     assert "api-free.deepl.com" in seen["url"]
+    # DeepL answers 403 to a key in the body since early 2026.
+    assert seen["key"] == "DeepL-Auth-Key key:fx"
+    assert "key" not in seen["body"]
     assert "target_lang=PL" in seen["body"]
 
 

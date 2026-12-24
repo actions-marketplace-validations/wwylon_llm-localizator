@@ -114,7 +114,7 @@ def _all_sources(cfg: ProjectConfig, catalog, namespace: str) -> list[str]:
 
 
 def _fail(summary: str, code: int = 64) -> OpResult:
-    return OpResult(ok=False, exit_code=code, command="compare", summary=summary, lines=[summary])
+    return OpResult.fail("compare", summary, exit_code=code, lines=[summary])
 
 
 def op_compare(cfg: ProjectConfig, req: CompareRequest) -> OpResult:

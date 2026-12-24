@@ -10,12 +10,14 @@ on disk and ICU after ``load``, so they may only select ``icu``.
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass
 
 __all__ = [
     "FLEXIBLE_FORMATS",
     "ICU_ONLY_FORMATS",
     "SourceLanguage",
+    "table_fingerprint",
     "StandardInfo",
     "language",
     "language_for_suffix",
@@ -226,14 +228,6 @@ def standard_ids() -> tuple[str, ...]:
     return tuple(row.id for row in _STANDARDS)
 
 
-def standard_info(standard_id: str) -> StandardInfo:
-    for row in _STANDARDS:
-        if row.id == standard_id:
-            return row
-    known = ", ".join(standard_ids())
-    raise KeyError(f"unknown message standard {standard_id!r} (known: {known})")
-
-
 def standard_allowed(catalog_format: str, standard_id: str) -> bool:
     """Whether *catalog_format* (canonical, not an alias) may select *standard_id*.
 
@@ -251,3 +245,8 @@ def standard_allowed(catalog_format: str, standard_id: str) -> bool:
 
 
 _BY_STANDARD = {row.id for row in _STANDARDS}
+
+
+def table_fingerprint() -> str:
+    """Changes with the source languages: a new file type or comment mark changes what a scan finds (code health C7)."""
+    return hashlib.sha1(repr(source_languages()).encode("utf-8")).hexdigest()

@@ -8,8 +8,10 @@ from dataclasses import replace
 from ..catalog import ScoreStore, StateStore, catalog_for
 from ..catalog.scores import quality_score_of, score_matches_text
 from ..pipeline.run_manifest import RunManifest, config_fingerprint
+from ..pipeline.run_outcome import finish_record
+from ..pipeline._shared import glossary_lookup
 from ..pipeline.scoring import PendingScoreItem, rescore_items, score_model_for
-from ..projects import ProjectConfig, load_glossary
+from ..projects import ContextNotes, ProjectConfig
 from ..projects.taskqueue import TaskqueueNotFound, tq_available
 from .cloud_gate import cloud_session
 from .enqueue import enqueue_namespace_jobs
@@ -122,15 +124,11 @@ def execute_rescore(
 ) -> OpResult:
     """Score existing catalogue strings; write ScoreStore (unless dry-run)."""
     if stale_only and below_score is None:
-        return OpResult(
-            ok=False,
-            exit_code=1,
-            command="rescore",
-            summary="--stale-only requires --below-score (pair filters to avoid skipping fresh keys)",
+        return OpResult.fail(
+            "rescore", "--stale-only requires --below-score (pair filters to avoid skipping fresh keys)",
         )
     work_cfg = replace(cfg, score_model=model) if model else cfg
     catalog = catalog_for(work_cfg)
-    glossary = load_glossary(work_cfg.glossary_path)
     target_locales = locales or list(work_cfg.active_targets())
     ns_list = namespaces or work_cfg.namespaces_for(catalog)
     lines: list[str] = []
@@ -197,7 +195,7 @@ def execute_rescore(
     manifest.bump("work", total)
     provider.ensure_ready(score_model, report=_report)
     updated, low = rescore_items(
-        provider, work_cfg, scores, glossary, work,
+        provider, work_cfg, scores, glossary_lookup(work_cfg, ContextNotes(work_cfg.context_dir)), work,
         report=_report, force_bt=True,
     )
     stop = getattr(provider, "stop", None)
@@ -212,7 +210,7 @@ def execute_rescore(
             low_score=len(low),
             score_model=score_model,
         )
-        manifest.write(work_cfg.state_root())
+        finish_record(work_cfg, manifest)
         report_run_summary(manifest)
     except OSError:
         pass
@@ -278,7 +276,7 @@ def _op_rescore_body(cfg, req, *, enqueue: bool, report: Reporter | None) -> OpR
                 data={"submitted": any_ok, "taskIds": task_ids},
             )
         except TaskqueueNotFound as exc:
-            return OpResult(ok=False, exit_code=1, command="rescore", summary=str(exc))
+            return OpResult.fail("rescore", str(exc))
 
     # Local run when not enqueued. Cloud hold is owned by cloud_session in op_rescore.
     return execute_rescore(

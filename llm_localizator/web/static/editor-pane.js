@@ -6,7 +6,6 @@
   function composePluralIcu() { return ED.composePluralIcu.apply(this, arguments); }
   function diffInto() { return ED.diffInto.apply(this, arguments); }
   function el() { return ED.el.apply(this, arguments); }
-  function openRow() { return ED.openRow.apply(this, arguments); }
   function paintLivePreview() { return ED.paintLivePreview.apply(this, arguments); }
   function paintPhPreview() { return ED.paintPhPreview.apply(this, arguments); }
   function phText() { return ED.phText.apply(this, arguments); }
@@ -29,8 +28,40 @@
   ED.useTranslation = useTranslation;
   ED.wordDiff = wordDiff;
 
+  function savedText(row) {
+    return (row.values && row.values[row._locale || state.locale]) || "";
+  }
+
+  function draftId(row) { return ED.draftId(row, row._locale || state.locale); }
+
+  function pluralFields() { return document.querySelectorAll("#editor-pane textarea[id^='plural-']"); }
+
+  /** Keep what is typed in the pane until it is saved (code health D8). */
+  function keepDraft(row) {
+    var plural = pluralFields();
+    var typed;
+    var changed = false;
+    if (plural.length) {
+      typed = {};
+      Array.prototype.forEach.call(plural, function (area) {
+        var name = area.id.slice("plural-".length);
+        typed[name] = area.value;
+        if (area.value !== ((row.plural.branches && row.plural.branches[name]) || "")) changed = true;
+      });
+    } else {
+      var field = document.getElementById("translation-field");
+      if (!field) return;
+      typed = field.value;
+      changed = typed !== savedText(row);
+    }
+    if (changed) LLMApi.drafts.keep(draftId(row), typed, savedText(row));
+    else LLMApi.drafts.drop(draftId(row));
+  }
+
   function currentPayload(row) {
-    var payload = { locale: state.locale, namespace: row.namespace, key: row.key };
+    // The language and project the fields were painted for: the menus may already show another one.
+    var payload = { locale: row._locale || state.locale, namespace: row.namespace, key: row.key };
+    if (row._project) payload.project = row._project;
     if (row.plural && row.plural.categories) {
       var branches = {};
       row.plural.categories.forEach(function (name) {
@@ -46,10 +77,11 @@
       var cell = document.getElementById("cell-" + rowId(row).replace(/\t/g, "__"));
       payload.value = field
         ? field.value
-        : (cell ? cell.value : ((row.values && row.values[state.locale]) || ""));
+        : (cell ? cell.value : savedText(row));
     }
     // Optimistic concurrency: the server refuses (409) when the stored value is no longer the one we read.
-    payload.expectedValue = (row.values && row.values[state.locale]) || "";
+    var draft = LLMApi.drafts.get(draftId(row));
+    payload.expectedValue = draft ? draft.base : savedText(row);
     return payload;
   }
 
@@ -288,6 +320,8 @@
     pane.appendChild(box);
   }
 
+  function keyIdOf(row) { return row.namespace + "." + row.key; }
+
   function paintNear(pane, row) {
     var current = row.values && row.values[state.locale];
     if (!current || current === row.source) return;
@@ -326,7 +360,10 @@
         box.appendChild(action(uiT("ed_apply_ticked", "Apply to ticked"), function () {
           var keys = picks.filter(function (p) { return p.cb.checked; }).map(function (p) { return p.id; });
           if (!keys.length) return;
-          post("/api/ops/apply-near", Object.assign({ keys: keys, confirm: true }, base)).then(function (done) {
+          var seen = {};
+          seen[keyIdOf(row)] = current;
+          found.forEach(function (c) { seen[keyIdOf(c)] = c.current || ""; });
+          post("/api/ops/apply-near", Object.assign({ keys: keys, expected: seen, confirm: true }, base)).then(function (done) {
             box.appendChild(el("div", "", done.summary || done.error || "done"));
             refreshList();
           }).catch(showError);
@@ -355,6 +392,24 @@
     var row = DIM_LABELS[name];
     if (row) return uiT(row[0], row[1]);
     return name.replace(/_ok$/, "").replace(/_/g, " ");
+  }
+
+  /** Is this text translated by the next run, and why (ADR-199)? */
+  function paintWhy(box, row) {
+    var locale = row._locale || state.locale;
+    post("/api/ops/explain-skip", { namespace: row.namespace || "", key: row.key, locales: [locale] }).then(function (data) {
+      var answer = data.data && data.data.answers && data.data.answers[0];
+      if (!answer) throw new Error(data.error || data.summary || "failed");
+      box.replaceChildren(el("div", "", (answer.due ? uiT("why_yes", "The next run translates it:") : uiT("why_no", "The next run leaves it alone:"))
+        + " " + uiT("why_" + answer.code, answer.reason)));
+      answer.notes.forEach(function (note) {
+        box.appendChild(el("div", "", uiT("why_note_" + note.code, note.text.split(": ")[0]) + (note.detail ? ": " + note.detail : "")));
+      });
+      if (answer.last) {
+        box.appendChild(el("div", "", uiT("why_last", "Last change:") + " " + new Date(answer.last.ts).toLocaleString()
+          + " · " + answer.last.trigger + (answer.last.model ? " · " + answer.last.model : "")));
+      }
+    }).catch(function (err) { box.textContent = String(err && err.message || err); });
   }
 
   function paintQuality(pane, row) {
@@ -434,6 +489,9 @@
   }
 
   function paintTranslation(pane, row) {
+    row._locale = state.locale;
+    row._project = row._project || state.project;
+    var draft = LLMApi.drafts.get(draftId(row));
     var qa = el("div", "qa");
     qa.id = "live-qa";
     qa.hidden = true;
@@ -466,7 +524,9 @@
         area.dir = "auto";
         area.lang = state.locale;
         area.spellcheck = true;
-        area.value = (row.plural.branches && row.plural.branches[name]) || "";
+        area.value = draft && draft.value && typeof draft.value[name] === "string"
+          ? draft.value[name] : ((row.plural.branches && row.plural.branches[name]) || "");
+        area.addEventListener("input", function () { keepDraft(row); });
         block.appendChild(area);
         pluralCard.appendChild(block);
       });
@@ -510,7 +570,8 @@
       area.dir = "auto";
       area.lang = state.locale;
       area.spellcheck = true;
-      area.value = (row.values && row.values[state.locale]) || "";
+      area.value = draft && typeof draft.value === "string" ? draft.value : savedText(row);
+      area.addEventListener("input", function () { keepDraft(row); });
       label.appendChild(area);
       pane.appendChild(label);
       area.addEventListener("input", markGlossary);
@@ -536,6 +597,7 @@
     function doSave() {
       var payload = currentPayload(row);
       post("/api/save", payload).then(function (data) {
+        if (data.conflict) ED.takeConflict(row, payload.locale, data);
         if (!data.ok) throw new Error(data.error || uiT("ed_save_failed", "save failed"));
         state.editedSession[rowId(row)] = true;
         var moved = state.locale !== payload.locale || !state.row || rowId(state.row) !== rowId(row);
@@ -543,15 +605,19 @@
         if (!row.values) row.values = {};
         row.values[payload.locale] = typeof data.value === "string" ? data.value : (payload.value || row.values[payload.locale] || "");
         // Repainting now would drop text typed during the save, here or in another row (code health D2).
-        if (moved || typing) return;
-        openRow(row);
+        if (typing) { LLMApi.drafts.rebase(draftId(row), row.values[payload.locale]); return; }
+        LLMApi.drafts.drop(ED.draftId(row, payload.locale));
+        if (moved) return;
+        ED.reloadRow(row);  // the pane stays open (code health D8)
         refreshList();
       }).catch(showError);
     }
     state._saveFn = doSave;
     state._revertFn = function () {
       var field = document.getElementById("translation-field");
-      if (field) field.value = (row.values && row.values[state.locale]) || "";
+      if (!field) return;
+      field.value = savedText(row);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
     };
     state._copySourceFn = function () {
       useTranslation(row.source || "");
@@ -591,13 +657,20 @@
         locked: !row.locked,
       }).then(function (data) {
         if (!data.ok) throw new Error(data.error || uiT("ed_lock_failed", "lock failed"));
-        openRow(row);
+        ED.reloadRow(row);
       }).catch(showError);
     }));
     secondary.appendChild(action(uiT("ed_verify", "Verify"), function () {
-      post("/api/verify", { locale: state.locale, namespace: row.namespace, key: row.key, verify: true })
-        .then(function () { openRow(row); });
+      var locale = row._locale || state.locale;
+      post("/api/verify", {
+        locale: locale, namespace: row.namespace, key: row.key, verify: true, expectedValue: savedText(row),
+      }).then(function (data) {
+        if (data.conflict) ED.takeConflict(row, locale, data);
+        if (!data.ok) throw new Error(data.error || uiT("ed_save_failed", "save failed"));
+        ED.reloadRow(row);
+      }).catch(showError);
     }));
+    secondary.appendChild(action(uiT("why_btn", "Why this status?"), function () { paintWhy(whyBox, row); }));
     secondary.appendChild(action(uiT("ed_flag_english", "Flag English"), function () {
       var note = window.prompt(uiT("ed_flag_english_prompt", "What is wrong with the English source?"), "");
       if (note === null) return;
@@ -626,6 +699,9 @@
       post("/api/mark-example", { locale: state.locale, namespace: row.namespace, key: row.key });
     }));
     pane.appendChild(secondary);
+    var whyBox = el("div", "field-hint");
+    whyBox.setAttribute("role", "status");
+    pane.appendChild(whyBox);
 
     var note = document.createElement("textarea");
     note.value = row.llmNote || row.note || "";
