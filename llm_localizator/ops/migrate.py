@@ -11,13 +11,7 @@ from .types import MigrateRequest, OpResult
 
 def op_migrate(cfg: ProjectConfig, req: MigrateRequest) -> OpResult:
     if not cfg.state_dir:
-        return OpResult(
-            ok=False,
-            exit_code=64,
-            command="migrate-state",
-            summary="no [state] dir configured",
-            lines=[],
-        )
+        return OpResult.fail("migrate-state", "no [state] dir configured", exit_code=64, lines=[])
 
     catalog = catalog_for(cfg)
     store = StateStore(cfg.state_dir)

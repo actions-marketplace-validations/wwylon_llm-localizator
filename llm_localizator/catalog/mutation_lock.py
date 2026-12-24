@@ -9,11 +9,11 @@ from __future__ import annotations
 import sys
 import threading
 import time
-from contextlib import AbstractContextManager, contextmanager
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from pathlib import Path
 from typing import Iterator
 
-__all__ = ["MutationLockTimeout", "mutation_lock", "project_mutation_lock"]
+__all__ = ["MutationLockTimeout", "lock_when", "mutation_lock", "project_mutation_lock"]
 
 _LOCK_NAME = ".mutation.lock"
 _DEFAULT_TIMEOUT_S = 600.0
@@ -37,6 +37,15 @@ def project_mutation_lock(
     root = cfg.state_root()
     root.mkdir(parents=True, exist_ok=True)
     return mutation_lock(root / _LOCK_NAME, timeout_s=timeout_s)
+
+
+def lock_when(cfg, writes: bool) -> AbstractContextManager[None]:
+    """The project lock for a command that will write; nothing for a preview.
+
+    Take it before the texts are read: a text read earlier can change while the command waits, and would then be
+    overwritten, or approved in the name of a person who never saw it (code health O3).
+    """
+    return project_mutation_lock(cfg) if writes else nullcontext()
 
 
 @contextmanager

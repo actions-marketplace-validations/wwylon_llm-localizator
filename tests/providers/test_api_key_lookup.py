@@ -123,7 +123,7 @@ def test_sync_turns_off_async_batches() -> None:
 
     from llm_localizator.pipeline.translate_items import cloud_async_batch_enabled
 
-    provider = SimpleNamespace(kind="anthropic")
+    provider = SimpleNamespace(kind="anthropic", batch_api=True)
     cfg = SimpleNamespace(budget_cloud_batch=True)
     assert cloud_async_batch_enabled(cfg, provider) is True
     assert cloud_async_batch_enabled(SimpleNamespace(budget_cloud_batch=False), provider) is False

@@ -26,7 +26,7 @@ def _export_files(cfg, req: ExportRequest) -> OpResult:
         locales = req.locales or list(cfg.targets)
         rows = list_collection_files(cfg, coll.name, locales)
     except ValueError as exc:
-        return OpResult(ok=False, exit_code=64, command="export", summary=str(exc))
+        return OpResult.fail("export", str(exc), exit_code=64)
     files = []
     lines = [f"{coll.name}: {len(rows)} file(s)"]
     for row in rows:
@@ -65,9 +65,7 @@ def op_export(cfg: ProjectConfig, req: ExportRequest) -> OpResult:
             xliff_version=req.xliff_version or "1.2", bom=bool(req.bom),
         )
     except ValueError as exc:
-        return OpResult(
-            ok=False, exit_code=1, command="export", summary=str(exc),
-        )
+        return OpResult.fail("export", str(exc))
     lines = format_export_report(report)
     data: dict = {
         "format": fmt,

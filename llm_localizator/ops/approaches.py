@@ -16,13 +16,13 @@ import shutil
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from ..core.provider_kinds import CLOUD_KINDS
 from ..projects import ProjectConfig
 from ..projects.config import APPROACH_IDS
 from .types import OpResult
 
 __all__ = ["Approach", "APPROACHES", "by_id", "probe", "recommend", "reason_key", "wiring", "op_approach"]
 
-_CLOUD = frozenset({"anthropic", "openai", "deepseek", "deepl", "openai_compat"})
 
 
 @dataclass(frozen=True)
@@ -105,7 +105,7 @@ def probe(cfg: ProjectConfig | None, *, ollama_up: bool | None = None, skip: boo
         "ollama": None if ollama_up is None else bool(ollama_up),
         "taskqueue": shutil.which("tq") is not None,
         "provider": kind,
-        "cloud_configured": kind in _CLOUD,
+        "cloud_configured": kind in CLOUD_KINDS,
         "budget_usd": float(getattr(cfg, "budget_monthly_usd", 0.0) or 0.0) if cfg else 0.0,
     }
 
@@ -169,12 +169,13 @@ def op_approach(
     lines: list[str] = []
     if set_to is not None:
         if set_to not in APPROACH_IDS:
-            return OpResult(ok=False, exit_code=2, command="approach",
-                            summary=f"unknown approach {set_to!r} ({'|'.join(APPROACH_IDS)})")
+            return OpResult.fail(
+                "approach", f"unknown approach {set_to!r} ({'|'.join(APPROACH_IDS)})",
+                exit_code=2,
+            )
         path = getattr(cfg, "config_path", None)
         if not path:
-            return OpResult(ok=False, exit_code=2, command="approach",
-                            summary="this project has no config file to write")
+            return OpResult.fail("approach", "this project has no config file to write", exit_code=2)
         _write_approach(Path(path), set_to)
         lines.append(f"recorded [translate] approach = \"{set_to}\" in {path}")
         current = set_to

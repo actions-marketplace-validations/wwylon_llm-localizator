@@ -43,14 +43,14 @@ _GROUPS = {
     "Check": ("validate", "status", "cycle", "review-risk", "doctor", "verify"),
     "Find strings": ("scan", "agent-hardcoded", "hardcoded-hunt", "discover", "places", "ingest-visual",
                     "capture-screens"),
-    "Translate": ("translate", "improve", "review", "rescore", "documents", "sync", "pseudo"),
+    "Translate": ("preview", "translate", "undo", "improve", "review", "rescore", "documents", "sync", "pseudo"),
     "Agent": ("agent-backlog", "adopt", "reconcile", "patch", "apply"),
     "Import and export": (
         "export", "import", "tm-import", "tm-export", "concordance", "release-freeze",
         "release-diff", "migrate-state",
     ),
     "Glossary and terms": ("glossary-propose", "glossary-learn", "term-report", "impact", "normalize"),
-    "Reports": ("report", "metrics", "analytics", "estimate-cost", "compare", "org"),
+    "Reports": ("report", "metrics", "analytics", "estimate-cost", "batches", "compare", "org"),
     "Project": (
         "guide", "init", "projects", "rename-placeholder", "hard-keys", "source-diff",
         "source-review-queue", "open-pr", "acknowledge-flush", "bakeoff",
@@ -68,6 +68,7 @@ HAS_PAGE = {
     "glossary-import": "/app/glossary",
     "scan-decide": "/app/hardcoded",
     "explain-scan": "/app/hardcoded",
+    "explain-skip": "/app/editor",
     "engine": "/app/settings#llm",
     "queue-engine": "/app/queue",
     "find-replace": "/app/editor",
@@ -103,7 +104,7 @@ def _help_by_name(sub_action: argparse._SubParsersAction) -> dict[str, str]:
 
 # CLI / HTTP ops that are not driven from the Operations carousel.
 _OPS_EXCLUDED = frozenset({"badge", "compile", "web", "git-merge", "mcp", "add-locale", "watch", "check", "workflow", "quality",
-                           "runtime", "check-keys", "check-roundtrip", "approach", "localize-project",
+                           "runtime", "check-keys", "check-roundtrip", "settings-schema", "approach", "localize-project",
                            "help", "skill", "set", "onboard", "demo",
                            "context-propose", "context-note", "server-copy",
                            "import-review", "users",

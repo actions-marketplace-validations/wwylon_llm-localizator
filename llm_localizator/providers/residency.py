@@ -40,7 +40,7 @@ def switch(
         if callable(stop):
             try:
                 stop(prev)
-            except Exception:
+            except Exception:  # noqa: BLE001
                 pass
     ensure = getattr(provider, "ensure_ready", None)
     if callable(ensure):

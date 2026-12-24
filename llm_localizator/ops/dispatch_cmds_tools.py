@@ -121,14 +121,9 @@ def _cmd_impact(cfg: ProjectConfig, body: dict, report: Reporter | None) -> dict
 
 
 def _cmd_pseudo(cfg: ProjectConfig, body: dict, report: Reporter | None) -> dict:
-    factor = body.get("length_factor", 1.4)
-    try:
-        factor = float(factor)
-    except (TypeError, ValueError):
-        factor = 1.4
     return op_pseudo(cfg, PseudoRequest(
         locale=str(body.get("locale") or "en-XA"),
-        length_factor=factor,
+        length_factor=_float_or(body.get("length_factor"), 1.4),
         style=str(body.get("style") or ""),
         key_ids=bool(body.get("key_ids")),
     )).to_dict()
@@ -169,6 +164,7 @@ def _cmd_release_diff(cfg: ProjectConfig, body: dict, report: Reporter | None) -
 
 
 def _cmd_analytics(cfg: ProjectConfig, body: dict, report: Reporter | None) -> dict:
+    runs = body.get("compare")  # a list, or "id, id" from a form
     return op_analytics(cfg, AnalyticsRequest(
         since=body.get("since"),
         run_command=body.get("run_command"),
@@ -177,11 +173,19 @@ def _cmd_analytics(cfg: ProjectConfig, body: dict, report: Reporter | None) -> d
         model=body.get("model"),
         last=body.get("last"),
         fmt=body.get("format", body.get("fmt", "text")),
+        compare=runs.replace(",", " ").split() if isinstance(runs, str) else runs,
+        runs_only=bool(body.get("runs_only")),
     ), report=report).to_dict()
 
 
+def _cmd_batches(cfg: ProjectConfig, body: dict, report: Reporter | None) -> dict:
+    from .batches import op_batches
+
+    return op_batches(cfg).to_dict()
+
+
 def _cmd_suggest(cfg: ProjectConfig, body: dict, report: Reporter | None) -> dict:
-    locale = body.get("locale") or (list(body.get("locales") or [""])[0])
+    locale = body.get("locale") or ""
     return op_suggest(cfg, SuggestRequest(
         locale=locale, namespace=body.get("namespace") or "", key=body.get("key") or "",
         explain=bool(body.get("explain")),
@@ -193,28 +197,19 @@ def _cmd_suggest(cfg: ProjectConfig, body: dict, report: Reporter | None) -> dic
 def _cmd_compare(cfg: ProjectConfig, body: dict, report: Reporter | None) -> dict:
     from .compare import CompareRequest, op_compare
 
-    def _items(raw) -> list[str]:
-        if isinstance(raw, str):
-            raw = raw.split(",")
-        return [str(x).strip() for x in (raw or []) if str(x).strip()]
-
-    locale = body.get("locale") or (list(body.get("locales") or [""])[0])
     return op_compare(cfg, CompareRequest(
-        locale=locale, models=_items(body.get("models")), namespace=body.get("namespace") or "",
-        keys=_items(body.get("keys")), limit=int(body.get("limit") or 8),
+        locale=body.get("locale") or "", models=body.get("models") or [], namespace=body.get("namespace") or "",
+        keys=body.get("keys") or [], limit=_int_or(body, "limit", 8) or 8,
         dry_run=bool(body.get("dry_run")),
     )).to_dict()
 
 
 def _cmd_draft(cfg: ProjectConfig, body: dict, report: Reporter | None) -> dict:
-    keys = body.get("keys")
-    if isinstance(keys, str):
-        keys = [p.strip() for p in keys.split(",") if p.strip()]
     return op_draft(cfg, DraftRequest(
         action=body.get("action") or "list",
-        locale=body.get("locale") or (list(body.get("locales") or [""])[0]),
+        locale=body.get("locale") or "",
         namespace=body.get("namespace") or "", key=body.get("key") or "",
-        keys=keys or None, by=body.get("by") or body.get("actor") or "",
+        keys=body.get("keys") or None, by=body.get("by") or body.get("actor") or "",
         mode=body.get("mode") or "", confirm=bool(body.get("confirm")),
     )).to_dict()
 
@@ -229,21 +224,14 @@ def _cmd_screenshot_link(cfg: ProjectConfig, body: dict, report: Reporter | None
 
 
 def _cmd_source_diff(cfg: ProjectConfig, body: dict, report: Reporter | None) -> dict:
-    locale = body.get("locale") or (list(body.get("locales") or [""])[0])
+    locale = body.get("locale") or ""
     return op_source_diff(cfg, locale, body.get("namespace") or "", body.get("key") or "").to_dict()
 
 
 def _cmd_task(cfg: ProjectConfig, body: dict, report: Reporter | None) -> dict:
-    keys, assign = body.get("keys"), body.get("assign")
-    if isinstance(keys, str):
-        keys = [p.strip() for p in keys.split(",") if p.strip()]
-    if isinstance(assign, str):
-        assign = [p.strip() for p in assign.split(",") if p.strip()]
-    elif isinstance(assign, dict):
-        assign = [f"{k}={v}" for k, v in assign.items()]
     return op_task(cfg, TaskRequest(
         action=body.get("action") or "list", id=body.get("id") or "", name=body.get("name") or "",
-        namespace=body.get("namespace") or None, keys=keys or None, assign=assign or None,
+        namespace=body.get("namespace") or None, keys=body.get("keys") or None, assign=body.get("assign") or None,
         due=body.get("due") or "", unverified=bool(body.get("unverified")),
         assignee=body.get("assignee") or "", by=body.get("by") or body.get("actor") or "",
     )).to_dict()
@@ -269,42 +257,39 @@ def _cmd_source_review_queue(cfg: ProjectConfig, body: dict, report: Reporter | 
     return op_source_review_queue(cfg, SourceReviewQueueRequest()).to_dict()
 
 
+def _seen_texts(body: dict) -> dict[str, str] | None:
+    """``expected`` of a preview that is now confirmed: ``namespace.key`` -> the text the person saw."""
+    seen = body.get("expected")
+    return {str(k): v for k, v in seen.items() if isinstance(v, str)} if isinstance(seen, dict) else None
+
+
 def _cmd_apply_near(cfg: ProjectConfig, body: dict, report: Reporter | None) -> dict:
-    keys = body.get("keys")
-    if isinstance(keys, str):
-        keys = [p.strip() for p in keys.split(",") if p.strip()]
-    sim = body.get("min_similarity")
     return op_apply_near(cfg, ApplyNearRequest(
-        locale=body.get("locale") or (list(body.get("locales") or [""])[0]),
+        locale=body.get("locale") or "",
         namespace=body.get("namespace") or "", key=body.get("key") or "",
-        min_similarity=float(sim) if sim not in (None, "") else 0.85,
-        keys=keys or None, dry_run=bool(body.get("dry_run")), confirm=bool(body.get("confirm")),
+        min_similarity=_float_or(body.get("min_similarity"), 0.85),
+        keys=body.get("keys") or None, expected=_seen_texts(body),
+        dry_run=bool(body.get("dry_run")), confirm=bool(body.get("confirm")),
     )).to_dict()
 
 
 def _cmd_find_replace(cfg: ProjectConfig, body: dict, report: Reporter | None) -> dict:
-    keys = body.get("keys")
-    if isinstance(keys, str):
-        keys = [p.strip() for p in keys.split(",") if p.strip()]
     return op_find_replace(cfg, FindReplaceRequest(
-        locale=body.get("locale") or (list(body.get("locales") or [""])[0]),
+        locale=body.get("locale") or "",
         find=body.get("find") or "", replace=body.get("replace") or "",
         namespace=body.get("namespace") or None, namespaces=body.get("namespaces") or None,
         case_sensitive=bool(body.get("case_sensitive")),
-        keys=keys or None, dry_run=bool(body.get("dry_run")), confirm=bool(body.get("confirm")),
+        keys=body.get("keys") or None, expected=_seen_texts(body),
+        dry_run=bool(body.get("dry_run")), confirm=bool(body.get("confirm")),
     )).to_dict()
 
 
 def _cmd_bulk_clear(cfg: ProjectConfig, body: dict, report: Reporter | None) -> dict:
-    older = body.get("purge_machine_older_than")
-    locales = body.get("locales")
-    if isinstance(locales, str):
-        locales = [p.strip() for p in locales.split(",") if p.strip()]
     return op_bulk_clear(cfg, BulkClearRequest(
-        locale=body.get("locale"), locales=locales or None,
+        locale=body.get("locale"), locales=body.get("locales") or None,
         namespace=body.get("namespace"), namespaces=body.get("namespaces") or None,
         stale_to_source=bool(body.get("stale_to_source")),
-        purge_machine_older_than=int(older) if older not in (None, "") else None,
+        purge_machine_older_than=body.get("purge_machine_older_than"),
         invalid=bool(body.get("invalid")), latin_leftover=bool(body.get("latin_leftover")),
         dry_run=bool(body.get("dry_run")), confirm=bool(body.get("confirm")),
     )).to_dict()

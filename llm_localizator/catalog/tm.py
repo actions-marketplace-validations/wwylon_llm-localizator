@@ -524,6 +524,31 @@ class TranslationMemory:
             )
         return entry
 
+    def forget(self, locale: str, texts: set[tuple[str, str]], *, since: str) -> None:
+        """Drop the rows with these ``(source hash, text)`` written at *since* or later, unless a person approved them.
+
+        An older row for the same source counts again then (undo of a run, ADR-201).
+        """
+        path = self.path_for(locale)
+        if not texts or not path.exists():
+            return
+
+        def _without(text: str) -> str:
+            keep = []
+            for line in jsonl_lines(text):
+                try:
+                    entry = TMEntry.from_dict(json.loads(line))
+                except json.JSONDecodeError:
+                    entry = None
+                if entry is None or entry.verified or entry.created_at < since or (entry.src_hash, entry.text) not in texts:
+                    keep.append(line)
+            return "\n".join(keep) + ("\n" if keep else "")
+
+        update_text_locked(path, _without)
+        self._index.pop(locale, None)
+        self._index_mtime.pop(locale, None)
+        self._near_cache.pop(locale, None)
+
     def compact(self, locale: str) -> None:
         """Rewrite locale file keeping the latest entry per exact key."""
         # Read, keep-latest and write all happen under the append lock: an entry

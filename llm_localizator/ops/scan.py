@@ -19,21 +19,12 @@ SHOW_LIMIT = 100
 def op_scan(cfg: ProjectConfig, req: ScanRequest) -> OpResult:
     adapter = req.adapter or cfg.scan_adapter
     if not adapter:
-        return OpResult(
-            ok=False,
-            exit_code=64,
-            command="scan",
-            summary="no scan adapter configured",
-            lines=["Set [scan] adapter in .llm-localize.toml or pass adapter."],
+        return OpResult.fail(
+            "scan", "no scan adapter configured",
+            exit_code=64, lines=["Set [scan] adapter in .llm-localize.toml or pass adapter."],
         )
     if not cfg.scan_src_dirs:
-        return OpResult(
-            ok=False,
-            exit_code=64,
-            command="scan",
-            summary="no [scan] src_dirs configured",
-            lines=[],
-        )
+        return OpResult.fail("scan", "no [scan] src_dirs configured", exit_code=64, lines=[])
 
     scanner = scanner_from_config(cfg, adapter)
     if req.lint_directives:
@@ -77,10 +68,9 @@ def op_scan(cfg: ProjectConfig, req: ScanRequest) -> OpResult:
     wanted = {s.strip() for s in (req.surface or "").split(",") if s.strip()}
     bad = unknown_names(surfaces, wanted)
     if bad:
-        return OpResult(
-            ok=False, exit_code=64, command="scan",
-            summary=f"unknown scan surface(s): {', '.join(bad)}",
-            lines=[f"Defined surfaces: {', '.join(sorted(surfaces)) or 'none'} (plus 'other')."],
+        return OpResult.fail(
+            "scan", f"unknown scan surface(s): {', '.join(bad)}",
+            exit_code=64, lines=[f"Defined surfaces: {', '.join(sorted(surfaces)) or 'none'} (plus 'other')."],
         )
 
     rows = []

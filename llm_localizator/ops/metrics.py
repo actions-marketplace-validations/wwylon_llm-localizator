@@ -141,7 +141,7 @@ def op_metrics(cfg: ProjectConfig, req: MetricsRequest, *, catalog=None) -> OpRe
     try:
         since = parse_since(req.since, now)
     except ValueError as exc:
-        return OpResult(ok=False, exit_code=1, command="metrics", summary=str(exc))
+        return OpResult.fail("metrics", str(exc))
     locales = list(req.locales or ([req.locale] if req.locale else cfg.active_targets()))
     if req.why_low:
         return _why_low(cfg, req, locales)
@@ -156,8 +156,7 @@ def op_metrics(cfg: ProjectConfig, req: MetricsRequest, *, catalog=None) -> OpRe
         )
     if req.by:
         if req.by not in BY_CHOICES:
-            return OpResult(ok=False, exit_code=1, command="metrics",
-                            summary=f"--by must be one of {', '.join(BY_CHOICES)}")
+            return OpResult.fail("metrics", f"--by must be one of {', '.join(BY_CHOICES)}")
         act = _activity_rows(cfg, req.by, list(req.locales or ([req.locale] if req.locale else [])), since)
         csv_text = activity_csv(act, req.by)
         return OpResult(

@@ -56,5 +56,7 @@ def run_unpack(args: argparse.Namespace) -> int:
     for row in result["projects"]:
         if row["backup"]:
             print(f"backup of the previous state: {row['backup']}")
+        if row["backup_files"]:
+            print(f"backup of the replaced files: {row['backup_files']}")
         print(f"unpacked {row['name']} -> {row['dest']}")
     return 0

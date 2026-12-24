@@ -24,7 +24,7 @@ import re
 
 from .cldr import required_plural_categories
 from .locales import profile
-from .icu import top_level_brace_spans
+from .icu import read_branches, top_level_brace_spans
 from .plural import plural_category
 
 __all__ = [
@@ -102,57 +102,8 @@ class PluralSet:
 
 
 def _arms(body: str) -> list[tuple[str, str]]:
-    """Selector/body pairs inside a plural or select clause. Brace-depth aware.
-
-    Handles both word selectors (``one``, ``other``) and numeric selectors
-    (``=0``, ``=1``). Used by :func:`_split_branches` and ``render/icu``.
-    """
-    arms: list[tuple[str, str]] = []
-    i = 0
-    n = len(body)
-    while i < n:
-        while i < n and body[i].isspace():
-            i += 1
-        if i >= n:
-            break
-        start = i
-        if body[i] == "=":
-            i += 1
-            while i < n and body[i].isdigit():
-                i += 1
-        else:
-            while i < n and (body[i].isalnum() or body[i] == "_"):
-                i += 1
-        selector = body[start:i]
-        if not selector:
-            break
-        while i < n and body[i].isspace():
-            i += 1
-        if i >= n or body[i] != "{":
-            break
-        depth = 0
-        end = i
-        while end < n:
-            if body[end] == "{":
-                depth += 1
-            elif body[end] == "}":
-                depth -= 1
-                if depth == 0:
-                    arms.append((selector, body[i + 1 : end]))
-                    i = end + 1
-                    break
-            end += 1
-        else:
-            break
-    return arms
-
-
-def _split_branches(body: str) -> dict[str, str]:
-    """Parse ``one {a} other {b}`` into ``{"one": "a", "other": "b"}``.
-
-    Delegates to :func:`_arms` for the brace-aware parse.
-    """
-    return dict(_arms(body))
+    """Selector/text pairs inside a plural or select clause, up to the first incomplete one."""
+    return [(b.selector, body[b.start:b.end]) for b in read_branches(body)[0]]
 
 
 def parse_icu_plural(text: str) -> PluralSet | None:
@@ -166,7 +117,7 @@ def parse_icu_plural(text: str) -> PluralSet | None:
         if not m:
             continue
         idx = text.index(span)
-        branches = _split_branches(m.group(3))
+        branches = dict(_arms(m.group(3)))
         if not branches:
             return None
         return PluralSet(m.group(1), branches,
@@ -205,10 +156,14 @@ def gettext_slot_order(locale: str, nplurals: int | None = None) -> list[str]:
     """
     categories = list(profile(locale).plural_categories)
     order = [c for c in _CLDR_ORDER if c in categories]
+    in_file = profile(locale).gettext_file_slots
+    if in_file and len(in_file) == (len(order) if nplurals is None else nplurals):
+        return list(in_file)
     if nplurals is None:
         return order
-    if nplurals == 3 and profile(locale).gettext_three_slots:
-        return list(profile(locale).gettext_three_slots)
+    if nplurals == 2 and len(order) != 2:
+        # ``nplurals=2; plural=(n != 1);`` is what many tools write for every language (Khmer, Welsh, Lithuanian …).
+        return ["one", "other"]
     if len(order) > nplurals:
         # gettext rules see whole numbers only, so a category used for fractions has no slot: "other" in Polish,
         # but "many" in Czech and Slovak (code health C9).

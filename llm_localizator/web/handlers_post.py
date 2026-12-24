@@ -22,8 +22,8 @@ from ..ops import dispatch_op
 from .api_messages import err_payload
 from .config_write import write_config_atomically
 from .handlers_post_workflow import PostWorkflowRoutesMixin
+from .index_cache import web_write
 from .server_logic import (
-    _WRITE_LOCK,
     _SAFE_COMPONENT,
     _SAFE_NAMESPACE,
     ScopeError,
@@ -51,6 +51,12 @@ from .server_logic import (
     _export_keys,
     posted_translation,
 )
+
+
+def _seen(body: dict) -> str | None:
+    """``expectedValue``: the text the person had on the screen; None when the page did not send it."""
+    value = body.get("expectedValue")
+    return value if isinstance(value, str) else None
 
 
 def _task_scope(st, actor, body) -> str:
@@ -131,7 +137,7 @@ class PostRoutesMixin(PostWorkflowRoutesMixin):
                 return self._send({"ok": False, "error": err}, 400)
             try:
                 store_state(self.states, project_name, build_state(load_config(path)), self.default_project)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001
                 return self._send({"ok": False, "error": str(exc)}, 400)
             return self._send({"ok": True})
 
@@ -262,7 +268,7 @@ class PostRoutesMixin(PostWorkflowRoutesMixin):
                       verified_by=body.get("verified_by") or body.get("verifiedBy"),
                       edited_by=edited_by,
                       edited_by_name=edited_by_name,
-                      expected=body["expectedValue"] if isinstance(body.get("expectedValue"), str) else None)
+                      expected=_seen(body))
         if result.get("conflict"):
             return self._send(result, 409)
         if result.get("ok") and isinstance(value, str):
@@ -324,8 +330,9 @@ class PostRoutesMixin(PostWorkflowRoutesMixin):
                 provider=body.get("provider"),
                 edited_by=edited_by,
                 edited_by_name=edited_by_name,
+                expected=_seen(body),
             )
-            return self._send(result, 200 if result.get("ok") else 400)
+            return self._send(result, 409 if result.get("conflict") else 200 if result.get("ok") else 400)
         try:
             path = safe_collection_path(st.cfg, name, locale, rel)
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -480,8 +487,9 @@ class PostRoutesMixin(PostWorkflowRoutesMixin):
             verified_by=body.get("verified_by") or body.get("verifiedBy"),
             edited_by=edited_by,
             edited_by_name=edited_by_name,
+            expected=_seen(body),
         )
-        return self._send(result, 200 if result.get("ok") else 400)
+        return self._send(result, 409 if result.get("conflict") else 200 if result.get("ok") else 400)
 
     def _post_batch_keys(self, url, body, st, actor, project, *, action: str):
         """Batch verify/lock for the editor (Wave C)."""
@@ -522,6 +530,7 @@ class PostRoutesMixin(PostWorkflowRoutesMixin):
                     verified_by=body.get("verified_by") or body.get("verifiedBy"),
                     edited_by=edited_by,
                     edited_by_name=edited_by_name,
+                    expected=_seen(raw),
                 )
             else:
                 result = set_locked(
@@ -675,12 +684,11 @@ class PostRoutesMixin(PostWorkflowRoutesMixin):
                     if name != project and cfg_path is not None and cfg_path.resolve() == written:
                         store_state(self.states, name, build_state(load_config(cfg_path)), self.default_project)
                 store_state(self.states, project, build_state(new_cfg), self.default_project)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001
                 return self._send({"ok": False, "error": str(exc)}, 400)
         return self._send(result, 200 if result.get("ok") else 400)
 
     def _post_project_config(self, url, body, st, actor, project):
-        from ..projects.config import load_config
 
         from .project_config import save_project_config
 
@@ -723,7 +731,7 @@ class PostRoutesMixin(PostWorkflowRoutesMixin):
         if result.get("ok") and st.cfg.config_path is not None:
             try:
                 store_state(self.states, project, build_state(load_config(st.cfg.config_path)), self.default_project)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001
                 return self._send({"ok": False, "error": str(exc)}, 400)
         return self._send(result, 200 if result.get("ok") else 400)
 
@@ -756,7 +764,7 @@ class PostRoutesMixin(PostWorkflowRoutesMixin):
             try:
                 new_cfg = load_config(st.cfg.config_path)
                 store_state(self.states, project, build_state(new_cfg), self.default_project)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001
                 # TOML was already patched; surface parse/reload failures
                 # (e.g. stale web process missing newly allowed fields).
                 return self._send(
@@ -779,7 +787,7 @@ class PostRoutesMixin(PostWorkflowRoutesMixin):
             try:
                 new_cfg = _load_cfg(st.cfg.config_path)
                 store_state(self.states, project, build_state(new_cfg), self.default_project)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001
                 return self._send({"ok": False, "error": str(exc)}, 500)
         return self._send(result, 200 if result.get("ok") else 400)
 
@@ -812,6 +820,12 @@ class PostRoutesMixin(PostWorkflowRoutesMixin):
     def _post_retranslate(self, url, body, st, actor, project):
         project_name = body.get("project", self.default_project)
         st = self._state(project_name)
+        from ..ops.request_reader import FieldError, read_body
+
+        try:
+            body = read_body("translate", body)
+        except FieldError as exc:
+            return self._send({"ok": False, "error": str(exc)}, 400)
         locales = body.get("locales")
         if not locales and body.get("locale"):
             locales = [body["locale"]]
@@ -843,25 +857,24 @@ class PostRoutesMixin(PostWorkflowRoutesMixin):
             return self._send(err_payload("api_err_x_not_in_source", name=key), 400)
         # Write only this key (the source value when the target lacks it);
         # merge_for_write would fill every other missing key with source text.
-        with _WRITE_LOCK:
-            with project_mutation_lock(st.cfg):
-                old_bucket = _coverage_bucket(st, locale, namespace, key)
-                existing = st.catalog.load(locale, namespace)
-                if key not in existing:
-                    merged = dict(existing)
-                    merged[key] = source[key]
-                    st.catalog.save(locale, namespace, merged)
-                if st.store is not None:
-                    new_status = "untranslated" if unmark else "intentional"
-                    prev = st.store.entry(locale, namespace, key)
-                    if prev:
-                        entry = dict(prev)
-                        entry["status"] = new_status
-                    else:
-                        entry = make_entry(source[key], "", status=new_status)
-                    st.store.record(locale, namespace, key, entry)
-                    st.store.save(locale)
-                patch_caches_after_save(st, locale, namespace, key, old_bucket=old_bucket)
+        with web_write(st):
+            old_bucket = _coverage_bucket(st, locale, namespace, key)
+            existing = st.catalog.load(locale, namespace)
+            if key not in existing:
+                merged = dict(existing)
+                merged[key] = source[key]
+                st.catalog.save(locale, namespace, merged)
+            if st.store is not None:
+                new_status = "untranslated" if unmark else "intentional"
+                prev = st.store.entry(locale, namespace, key)
+                if prev:
+                    entry = dict(prev)
+                    entry["status"] = new_status
+                else:
+                    entry = make_entry(source[key], "", status=new_status)
+                st.store.record(locale, namespace, key, entry)
+                st.store.save(locale)
+            patch_caches_after_save(st, locale, namespace, key, old_bucket=old_bucket)
         return self._send({"ok": True})
 
     def _post_reload(self, url, body, st, actor, project):
@@ -872,7 +885,7 @@ class PostRoutesMixin(PostWorkflowRoutesMixin):
                 new_cfg = load_config(app_st.cfg.config_path)
                 store_state(self.states, name, build_state(new_cfg), self.default_project)
                 reloaded.append(name)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001
                 errors.append(f"{name}: {exc}")
         return self._send({
             "ok": not errors,

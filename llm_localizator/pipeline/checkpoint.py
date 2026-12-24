@@ -132,7 +132,7 @@ def _bust_pending_paths(catalog, pending: dict) -> None:
     try:
         for ns, locale in pending:
             bust(path_for(locale, ns))
-    except Exception:  # adapter without per-file paths: fall back
+    except Exception:  # adapter without per-file paths: fall back  # noqa: BLE001
         catalog.invalidate()
 
 
@@ -212,6 +212,7 @@ def flush_pending(
     use_journal: bool = True,
     baselines: dict | None = None,
     run_id: str | None = None,
+    undo=None,
 ) -> FlushResult:
     """Write pending updates in catalogue → state → scores → history order.
 
@@ -223,6 +224,8 @@ def flush_pending(
 
     *baselines* is optional and keyed like *pending*:
     ``{(namespace, locale): {key: value_at_pick_or_None}}``.
+
+    *undo* is the run's :class:`~.undo_log.UndoLog`: it notes what stood there before (ADR-201).
 
     *run_id* stamps the flush journal; prefer this over mutating
     ``cfg._flush_run_id`` (see :mod:`run_context`).
@@ -277,6 +280,8 @@ def flush_pending(
     for (ns, locale), updates in sorted(safe_pending.items()):
         source = catalog.load(cfg.source_locale, ns)
         existing = catalog.load(locale, ns)
+        if undo is not None:
+            undo.note(catalog, state, scores, locale, ns, source, existing, updates)
         try:
             catalog.save(locale, ns, catalog.merge_for_write(source, existing, updates))
         except LossyWriteError as exc:  # only this file is left alone; the others are written

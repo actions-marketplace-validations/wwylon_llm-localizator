@@ -39,7 +39,7 @@ def _row(cid: str, ok: bool) -> str:
 
 
 def test_anthropic_partial_failure_keeps_successes_and_usage(monkeypatch) -> None:
-    def fake_urlopen_json(req, timeout, kind):
+    def fake_urlopen_json(req, timeout, kind, **_kw):
         if req.get_method() == "POST":
             return {"id": "b1"}
         return {"processing_status": "ended"}

@@ -36,6 +36,7 @@ Every finding from `llm-localizator validate` (and the web UI) carries a V-code.
 | <a id="v52"></a>V52 | error | A translation whose status is listed in `[review] require_approval_for` (`agent`, `machine`, `imported`) that no person has approved yet. Off unless that list is set (ADR-164) | Approve it in the review UI (Review → Needs review), or run `llm-localizator verify` |
 | <a id="v53"></a>V53 | error | Written in another language: Chinese/Japanese/Korean letters the source lacks, a non-Latin locale without its own script, or another Latin language's words and letters (ADR-173) | Retranslate: `llm-localizator improve` or clear the key and `translate`. If the text is right, mark it `intentional` |
 | <a id="v54"></a>V54 | warning | May be word for word: in a namespace tagged `marketing` or `docs` in `[text_types]`, a text of 12+ words keeps the source's exact sentence count and order of commas, colons, dashes and brackets. Language-neutral and only a hint; off for other kinds of text (ADR-191) | Ask a native reviewer; to rewrite, `improve --keys … --instruction "less literal"` |
+| <a id="v55"></a>V55 | warning | A straight apostrophe right before a placeholder: `d'{name}`. ICU libraries read it as a quote and print `{name}` to the reader. Not reported when the source has it too. New translations are repaired before they are saved | Write the typographic apostrophe `d’{name}`, or two straight ones `d''{name}` |
 | <a id="v48"></a>V48 | warning | One glossary term is rendered several ways across keys (for example "bid" as zapowiedź, licytacja and oferta). Reported per term with the keys using a minority rendering; `term-report --json` lists them | Use the approved term, or the majority rendering when none is approved |
 | <a id="v47"></a>V47 | error | ICU structure changed: an argument's kind differs (`select` became `plural`), an ICU argument was dropped, or a `select`'s branch keys differ from the source | Restore the source's ICU structure; only plural categories may differ by locale |
 | <a id="v35"></a>V35 | warning | A source string reads as a fragment of a longer sentence (ends in a conjunction, comma or colon, or starts with a preposition) | Make it one sentence with placeholders |
@@ -86,6 +87,7 @@ Notes:
 
 Before the checks, model output is cleaned (`core/normalize.py`); every repair is followed by the full gate:
 `first_line` (one-line source, explanation under the answer), `quotes` and `icu_quotes` (wrapping quotes),
+`apostrophe` (`d'{name}` becomes `d’{name}`),
 `plural_fill` (plural categories the locale needs, copied from `other` when no branch prints `#`),
 `ellipsis`, `symbol` (a leading `~` spelled out) and `case` (first letter follows the source). ADR-117,
 ADR-130, ADR-137. A key whose translation a person approved in its context entry

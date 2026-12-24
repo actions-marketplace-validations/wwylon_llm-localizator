@@ -27,7 +27,7 @@ ACTIONS = ("list", "create", "accept", "reject")
 
 
 def _fail(summary: str, code: int = 64) -> OpResult:
-    return OpResult(ok=False, exit_code=code, command="draft", summary=summary, lines=[summary])
+    return OpResult.fail("draft", summary, exit_code=code, lines=[summary])
 
 
 def _targets(req: DraftRequest) -> list[tuple[str, str]]:

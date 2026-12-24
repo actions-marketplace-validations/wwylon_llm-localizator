@@ -21,6 +21,8 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ..core.provider_kinds import ENGINE_KINDS
+
 __all__ = [
     "ALLOWED", "STATUSES", "Engine", "EngineError", "all_engines", "get_engine", "parse_engine",
     "layer", "shadowing_keys", "user_engine_dir",
@@ -42,7 +44,6 @@ ALLOWED: frozenset[tuple[tuple[str, ...], str]] = frozenset({
     (("translate",), "cloud_batch_size"),
     (("prompt",), "family"),  # chat | mt_chat (ADR-23); MT engines set mt_chat
 })
-_KINDS = frozenset({"ollama", "anthropic", "openai", "deepseek", "deepl", "ctranslate2", "openai_compat"})
 _BUILTIN = Path(__file__).resolve().parent / "builtin"
 
 
@@ -119,7 +120,7 @@ def parse_engine(text: str, *, source: str = "builtin", expect_id: str | None = 
                 f"engine {engine_id}: [config.{'.'.join(path)}] {key} is not an engine setting "
                 "(engines set providers and models only; privacy, budget, URLs and keys stay with the project)"
             )
-        if (path, key) == (("provider",), "kind") and value not in _KINDS:
+        if (path, key) == (("provider",), "kind") and value not in ENGINE_KINDS:
             raise EngineError(f"engine {engine_id}: provider kind {value!r} is unknown")
     requires = raw.get("requires") or {}
     if not isinstance(requires, dict) or set(requires) - {"cloud", "api_key_env", "vram_gib"}:

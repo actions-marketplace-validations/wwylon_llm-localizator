@@ -44,7 +44,8 @@ A pack holds your texts and translation history. Share it only with people who m
 Nothing is written. The output lists what is in the way (name, data folder, files that differ). Choose:
 
 - `--as NEW_NAME`: a second, independent copy with its own folder and data.
-- `--replace`: the current state is first saved to `~/.llm_localize/backups/`, then overwritten. Only
+- `--replace`: the current state is first saved to `~/.llm_localize/backups/`, then overwritten. Files of a `--dest`
+  folder that is not a registered project go to a second `…-files.zip` there. Only
   files contained in the pack are written; nothing else in the folder is deleted.
 
 There is no automatic merge.

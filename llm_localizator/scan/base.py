@@ -242,10 +242,6 @@ def drop_brand_hits(result: ScanResult, root: Path) -> None:
     result.hardcoded = kept
 
 
-def _posix(path: Path) -> str:
-    return path.as_posix().lower()
-
-
 def _token_in_path(token: str, posix: str) -> bool:
     """Whether *token* occurs in *posix* aligned to path-segment boundaries.
 

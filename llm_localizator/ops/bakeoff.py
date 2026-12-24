@@ -32,7 +32,7 @@ DEFAULT_LIMIT = 30
 
 
 def _fail(summary: str) -> OpResult:
-    return OpResult(ok=False, exit_code=1, command="bakeoff", summary=summary)
+    return OpResult.fail("bakeoff", summary)
 
 
 def _installed(provider: Provider) -> list[str] | None:

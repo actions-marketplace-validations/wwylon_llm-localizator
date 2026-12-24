@@ -16,6 +16,7 @@
     offset: 0,
     limit: 250,
     selected: {},
+    seenText: {},
     editedSession: {},
     matchingTotal: 0,
     row: null,

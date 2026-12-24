@@ -17,13 +17,9 @@ def op_ingest_visual(cfg: ProjectConfig, req: IngestVisualRequest) -> OpResult:
     if not path.is_absolute():
         path = (cfg.root / path).resolve()
     if not path.exists():
-        return OpResult(
-            ok=False,
-            exit_code=1,
-            command="ingest-visual",
-            summary=f"findings file not found: {path}",
-            lines=[f"error: no file at {path}"],
-            data={"path": str(path), "enqueued": 0, "skipped": 0},
+        return OpResult.fail(
+            "ingest-visual", f"findings file not found: {path}",
+            lines=[f"error: no file at {path}"], data={"path": str(path), "enqueued": 0, "skipped": 0},
         )
 
     queue = open_review_queue(cfg)
@@ -36,13 +32,9 @@ def op_ingest_visual(cfg: ProjectConfig, req: IngestVisualRequest) -> OpResult:
     try:
         findings = list(iter_findings(path))
     except VisualFindingsError as exc:
-        return OpResult(
-            ok=False,
-            exit_code=1,
-            command="ingest-visual",
-            summary=str(exc),
-            lines=[f"error: {exc}"],
-            data={"path": str(path), "enqueued": 0, "skipped": 0},
+        return OpResult.fail(
+            "ingest-visual", str(exc),
+            lines=[f"error: {exc}"], data={"path": str(path), "enqueued": 0, "skipped": 0},
         )
 
     for finding in findings:

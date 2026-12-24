@@ -86,3 +86,15 @@ def test_lazy_haystack_and_targets_hoisted(tmp_path, make_config, monkeypatch) -
     assert row._haystack is None
     assert "a" in row.haystack
     assert row._haystack is not None
+
+
+def test_the_editor_list_checks_each_state_file_once(tmp_path, make_config, monkeypatch) -> None:
+    from llm_localizator.catalog._locale_json_store import LocaleJsonStore
+
+    keys = {f"k{i}": f"Text {i}" for i in range(50)}
+    st = _state(tmp_path, make_config, source=keys, existing=keys)
+    checks = []
+    real = LocaleJsonStore._load_checked
+    monkeypatch.setattr(LocaleJsonStore, "_load_checked", lambda self, loc: checks.append(loc) or real(self, loc))
+    assert len(srv.MessageIndex.build(st, ["pl"], "app").rows) == 50
+    assert len(checks) <= 2  # the state file and the score file, not three times per text

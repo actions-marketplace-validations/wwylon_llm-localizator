@@ -13,9 +13,8 @@ the text came from (ADR-19, ADR-48).
 from __future__ import annotations
 
 from ..catalog import catalog_for
-from ..catalog.history import make_history_event
-from ..catalog.mutation_lock import project_mutation_lock
-from ..catalog.state import is_locked, is_verified, src_hash
+from ..catalog.mutation_lock import lock_when
+from ..catalog.state import is_locked, is_verified
 from ..catalog.tm import edit_similarity
 from ..core.standards import get_standard
 from ..core.validate import check_max_chars, validate_translation
@@ -29,7 +28,7 @@ MAX_CANDIDATES = 200
 
 
 def _fail(summary: str, code: int = 64) -> OpResult:
-    return OpResult(ok=False, exit_code=code, command="apply-near", summary=summary, lines=[summary])
+    return OpResult.fail("apply-near", summary, exit_code=code, lines=[summary])
 
 
 def _blocked(entry: dict | None) -> str | None:
@@ -44,6 +43,11 @@ def _blocked(entry: dict | None) -> str | None:
 
 
 def op_apply_near(cfg: ProjectConfig, req: ApplyNearRequest) -> OpResult:
+    with lock_when(cfg, req.confirm and not req.dry_run):
+        return _apply_near(cfg, req)
+
+
+def _apply_near(cfg: ProjectConfig, req: ApplyNearRequest) -> OpResult:
     locale, ns, key = req.locale, req.namespace, req.key
     if not (locale and ns and key):
         return _fail("apply-near needs locale, namespace and key")
@@ -56,6 +60,9 @@ def op_apply_near(cfg: ProjectConfig, req: ApplyNearRequest) -> OpResult:
     text = catalog.load(locale, ns).get(key)
     if not isinstance(origin_source, str) or not isinstance(text, str) or not text.strip():
         return _fail(f"{ns}.{key} needs a source text and a translation")
+    expected = req.expected or {}
+    if expected.get(f"{ns}.{key}", text) != text:
+        return _fail(f"{ns}.{key} changed since the preview; look at the new text first", code=1)
     if text == origin_source:
         return _fail(f"{ns}.{key} is still the source text; edit it first")
 
@@ -82,6 +89,8 @@ def op_apply_near(cfg: ProjectConfig, req: ApplyNearRequest) -> OpResult:
                 "namespace": other_ns, "key": other, "source": src, "similarity": round(score, 3),
                 "current": current if isinstance(current, str) else None, "skip": _blocked(entry),
             }
+            if expected.get(f"{other_ns}.{other}", row["current"] or "") != (row["current"] or ""):
+                row["skip"] = "changed since the preview"
             if row["skip"] is None:
                 ok, reason = validate_translation(
                     src, text, locale, glossary_cache.get(cfg.glossary_domains_for(other_ns)),
@@ -100,30 +109,26 @@ def op_apply_near(cfg: ProjectConfig, req: ApplyNearRequest) -> OpResult:
     apply = bool(req.confirm and not req.dry_run and todo)
     written: list[str] = []
     if apply:
-        with project_mutation_lock(cfg):
-            pending: list = []
-            by_ns: dict[str, dict[str, str]] = {}
-            for r in todo:
-                by_ns.setdefault(r["namespace"], {})[r["key"]] = text
-            for other_ns, updates in by_ns.items():
-                source_map = catalog.load(cfg.source_locale, other_ns)
-                target = catalog.load(locale, other_ns)
-                catalog.write(locale, other_ns, updates, source=source_map)
-            for r in todo:
-                other_ns, other = r["namespace"], r["key"]
-                src = catalog.load(cfg.source_locale, other_ns)[other]
-                record_candidate(
-                    state=stores.state, scores=stores.scores, history=stores.history,
-                    locale=locale, namespace=other_ns, key=other, source=src,
-                    previous=r["current"], text=text, model="human", quality_score=1.0,
-                    quality_signals=[f"copied from {ns}.{key}"], trigger="apply-near",
-                    status="human", provider="human", pending_history=pending,
-                    record_score=False,
-                )
-                written.append(f"{other_ns}.{other}")
-            for loc, event in pending:
-                stores.history.append(loc, event)
-            stores.state.save_all([locale])
+        pending: list = []
+        by_ns: dict[str, dict[str, str]] = {}
+        for r in todo:
+            by_ns.setdefault(r["namespace"], {})[r["key"]] = text
+        for other_ns, updates in by_ns.items():
+            catalog.write(locale, other_ns, updates, source=catalog.load(cfg.source_locale, other_ns))
+        for r in todo:
+            other_ns, other = r["namespace"], r["key"]
+            record_candidate(
+                state=stores.state, scores=stores.scores, history=stores.history,
+                locale=locale, namespace=other_ns, key=other, source=r["source"],
+                previous=r["current"], text=text, model="human", quality_score=1.0,
+                quality_signals=[f"copied from {ns}.{key}"], trigger="apply-near",
+                status="human", provider="human", pending_history=pending,
+                record_score=False,
+            )
+            written.append(f"{other_ns}.{other}")
+        for loc, event in pending:
+            stores.history.append(loc, event)
+        stores.state.save_all([locale])
     lines = [
         f"{r['similarity']:.0%} {r['namespace']}.{r['key']}: {r['source']}"
         + (f"  [skipped: {r['skip']}]" if r["skip"] else "")

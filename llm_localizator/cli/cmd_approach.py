@@ -7,6 +7,7 @@ import json
 
 from ..ops.approaches import op_approach
 from ..projects import resolve
+from .output import print_result
 
 __all__ = ["run"]
 
@@ -18,7 +19,4 @@ def run(args: argparse.Namespace) -> int:
         print(json.dumps({"ok": result.ok, "summary": result.summary, **result.data},
                          ensure_ascii=False, indent=2))
         return result.exit_code
-    print(result.summary)
-    for line in result.lines:
-        print(line)
-    return result.exit_code
+    return print_result(result)

@@ -22,7 +22,7 @@ from .mutation_lock import mutation_lock
 from .pricing import token_usd
 from .io import read_json
 
-__all__ = ["BudgetStore", "active_hold", "estimate_anthropic_usd"]
+__all__ = ["BudgetStore", "active_hold", "all_spent_here", "estimate_anthropic_usd", "spent_here"]
 
 _MAX_EVENTS = 5000
 _LOCK_NAME = ".spend.lock"
@@ -50,6 +50,24 @@ def active_hold(hold_id: str | None) -> Iterator[None]:
 def estimate_anthropic_usd(model: str, input_tokens: int, output_tokens: int) -> float:
     """USD for an Anthropic call. Unknown models raise; they are not priced as Haiku."""
     return token_usd(model, input_tokens, output_tokens)
+
+
+#: Spend recorded by this process per ledger folder: (USD, calls of unknown cost). A run reads it before and after.
+_SPENT: dict[str, tuple[float, int]] = {}
+
+
+def _spend(root: Path, usd: float, unknown: int) -> None:
+    """Call this inside the ledger lock."""
+    had = _SPENT.get(str(root), (0.0, 0))
+    _SPENT[str(root)] = (had[0] + usd, had[1] + unknown)
+
+
+def spent_here(root: Path) -> tuple[float, int]:
+    return _SPENT.get(str(root), (0.0, 0))
+
+
+def all_spent_here() -> dict[str, tuple[float, int]]:
+    return dict(_SPENT)
 
 
 class BudgetStore:
@@ -221,6 +239,7 @@ class BudgetStore:
                 row["events"] = events[-_MAX_EVENTS:]
             row["unknown_calls"] = int(row.get("unknown_calls") or 0) + int(count)
             self._save(data)
+            _spend(self.root, 0.0, int(count))
 
     def unknown_calls(self, month: str | None = None) -> int:
         """Calls this month that failed with no usage returned, so their cost is unknown."""
@@ -273,4 +292,5 @@ class BudgetStore:
             if len(events) > _MAX_EVENTS:
                 row["events"] = events[-_MAX_EVENTS:]
             self._save(data)
+            _spend(self.root, amount, 0)
             return float(row["total_usd"])

@@ -6,6 +6,7 @@ import argparse
 import sys
 
 from ..help import guide_path, guide_text
+from .output import print_result
 
 __all__ = ["run_help", "run_skill", "run_set", "run_review_risk", "run_normalize", "run_report", "run_cycle", "run_onboard", "run_context_propose", "run_context_note", "run_server_copy",
            "run_glossary_learn", "run_import_review"]
@@ -78,10 +79,7 @@ def run_set(args: argparse.Namespace) -> int:
     cfg = resolve(args.project, args.config)
     result = op_set(cfg, locale=args.locale, key=args.key, text=args.text, by=args.by,
                     model=args.model, force=args.force)
-    print(result.summary)
-    for line in result.lines:
-        print(line)
-    return result.exit_code
+    return print_result(result)
 
 
 def run_report(args: argparse.Namespace) -> int:
@@ -156,10 +154,7 @@ def run_onboard(args: argparse.Namespace) -> int:
     result = op_onboard(args.directory, targets=args.targets, frozen=args.frozen,
                         approach=args.approach, runtime_path=args.runtime_path,
                         install_runtime=args.install_runtime, no_register=args.no_register)
-    print(result.summary)
-    for line in result.lines:
-        print(line)
-    return result.exit_code
+    return print_result(result)
 
 
 def run_context_propose(args: argparse.Namespace) -> int:
@@ -186,10 +181,7 @@ def run_context_note(args: argparse.Namespace) -> int:
         return 2
     result = op_context_note(resolve(args.project, args.config), key=args.key, note=args.note,
                              approved=approved or None)
-    print(result.summary)
-    for line in result.lines:
-        print(line)
-    return result.exit_code
+    return print_result(result)
 
 
 def run_server_copy(args: argparse.Namespace) -> int:

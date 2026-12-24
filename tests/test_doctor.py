@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from llm_localizator import __version__
 from llm_localizator.doctor import package_info, run_doctor, ui_digest
 from llm_localizator.web.assets import WEB_FEATURES, ui_source
@@ -70,6 +72,7 @@ def test_doctor_reports_source_key_count(project_root, make_config) -> None:
     assert "2 source key(s)" in catalog.detail
 
 
+@pytest.mark.slow
 def test_unreachable_ollama_is_a_warning_with_a_hint_and_fails_only_when_strict(
     project_root, make_config, monkeypatch, capsys,
 ) -> None:

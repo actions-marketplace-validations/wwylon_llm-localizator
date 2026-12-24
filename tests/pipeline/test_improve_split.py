@@ -28,6 +28,7 @@ def test_finish_prunes_details_for_keys_skipped_at_flush(monkeypatch) -> None:
     import llm_localizator.pipeline.improve as imp
 
     monkeypatch.setattr(imp, "report_run_summary", lambda _m: None)
+    monkeypatch.setattr(imp, "finish_record", lambda _cfg, _m: None)
     result = ImproveResult()
     result.improved = 2
     result.details = ["pl/app.a: 0.50 -> 0.90", "pl/app.ab: 0.40 -> 0.80"]

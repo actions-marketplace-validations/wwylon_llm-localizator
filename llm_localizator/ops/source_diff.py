@@ -25,7 +25,7 @@ __all__ = ["op_source_diff", "minimal_edit_draft"]
 
 
 def _fail(command: str, summary: str, code: int = 64) -> OpResult:
-    return OpResult(ok=False, exit_code=code, command=command, summary=summary, lines=[summary])
+    return OpResult.fail(command, summary, exit_code=code, lines=[summary])
 
 
 def _context(cfg: ProjectConfig, locale: str, namespace: str, key: str):

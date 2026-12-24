@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from collections.abc import Callable
 from dataclasses import replace
 
@@ -13,8 +15,9 @@ from ..catalog.pricing import estimate_tokens
 from ..core.icu import needs_icu_decomposition
 from ..core.quality import DEFAULT_SCORE_THRESHOLD, sample_consistency
 from ..core.standards import get_standard, uses_icu
-from ..providers import CompletionRequest, ProviderError
-from ..providers.batch import PartialBatchError
+from ..providers import CompletionRequest, ProviderError, metered_complete, metered_complete_many
+from ..providers.base import OutputLimitError
+from ..providers.batch import BatchPendingError, PartialBatchError
 from ..reporting import log_heartbeat, report as queue_report
 from .prompts import (
     BATCH_SCHEMA,
@@ -27,9 +30,8 @@ from .candidates import soft_issues as _soft_issues
 from .candidates import validate_candidate as _validate_candidate
 from .frame_samples import has_icu_choice
 from .translate_icu import (
-    _bill_cloud, _translate_icu_decomposed, _translate_icu_skeleton, _translate_icu_whole,
+    _translate_icu_decomposed, _translate_icu_skeleton, _translate_icu_whole,
 )
-from ._shared import WorkItem
 
 
 from .scoring import (
@@ -78,7 +80,6 @@ def _parse_batch(raw: str, expected: int) -> list[str | None]:
 
 
 _DEFAULT_TOKEN_CAP = 100_000
-_CLOUD_ASYNC_KINDS = frozenset({"anthropic", "openai"})
 
 
 def _batch_completion_request(
@@ -119,8 +120,8 @@ def cloud_async_batch_enabled(cfg, provider) -> bool:
     """True when TQ/cloud should prefer vendor async Batch APIs (~50% off)."""
     if not bool(getattr(cfg, "budget_cloud_batch", True)):
         return False
-    kind = (getattr(provider, "kind", "") or "").strip().lower()
-    return kind in _CLOUD_ASYNC_KINDS
+    # Not a custom address or a vendor without one: there each request is an ordinary, separately counted call.
+    return bool(getattr(provider, "batch_api", False))
 
 
 def translate_cloud_async_batches(
@@ -135,9 +136,64 @@ def translate_cloud_async_batches(
 ) -> list[list[str | None]]:
     """Run several prepared LLM batches via ``complete_many`` (Message/Batch APIs).
 
+    A job marked ``single`` comes alone and is asked for directly when no waiting batch has its answer.
     Each job is ``{"payloads": [...], "glossary_block": str, "glossary": dict|None}``.
-    Returns one result list per job (same shape as :func:`_translate_batch`).
+    Returns one result list per job (same shape as :func:`_translate_batch`). Raises ``BatchPendingError`` when the
+    answers are not here yet; call ``finish_batches`` once they are saved.
     """
+    if not jobs:
+        return []
+    from ..providers import waiting_answers
+
+    ids = [_item_ids(cfg, provider, locale, model, register, job) for job in jobs]
+    ready = waiting_answers(cfg, provider, {i for row in ids for i in row}, cfg.provider.timeout_batch_s,
+                            settle=not jobs[0].get("single"))
+    out: list[list[str | None]] = []
+    rest: list[dict] = []
+    for job, row in zip(jobs, ids):
+        texts: list[str | None] = [None] * len(row)
+        for n, item_id in enumerate(row):
+            if item_id in ready:
+                raw, position, count = ready[item_id]
+                texts[n] = _parse_batch(raw, count)[position]
+        texts = reject_duplicate_batch_outputs([p.source for p in job["payloads"]], texts)
+        out.append(texts)
+        missing = [n for n, text in enumerate(texts) if text is None]
+        if missing:
+            rest.append({**job, "payloads": [job["payloads"][n] for n in missing], "item_ids": [row[n] for n in missing],
+                         "target": texts, "slots": missing})
+    if rest and rest[0].get("single"):
+        job = rest[0]
+        sent = [_translate_singles(
+            provider, job["payloads"], language, locale, model, cfg, job["glossary_block"], register, report,
+            glossary=job.get("glossary"), n_samples=int(job.get("n_samples") or 1),
+            threshold=float(job.get("threshold") or DEFAULT_SCORE_THRESHOLD), llm_score=bool(job.get("llm_score", True)),
+        )]
+    else:
+        sent = _send_cloud_jobs(provider, rest, language, locale, model, cfg, register, report)
+    for job, answers in zip(rest, sent):
+        for n, text in zip(job["slots"], answers):
+            job["target"][n] = text
+    return out
+
+
+def _item_ids(cfg, provider, locale: str, model: str, register: str, job: dict) -> list[str]:
+    """What an answer depends on, per text: the text, its notes and the rules. A change of any asks the model again.
+
+    Examples and neighbours are left out on purpose: they change with every approved text, and the answer stays right.
+    """
+    from ..core.glossary_match import dnt_terms_in_sources
+
+    glossary = job.get("glossary") or {}
+    rules = [provider.kind, model, locale, register, cfg.domain, cfg.style_for(locale, model)[1]]
+    return [hashlib.sha256(json.dumps([
+        *rules, p.message_key, p.text_for_prompt(), p.context, p.llm_note, p.file_note, p.glossary_note, p.register,
+        p.gender, p.max_chars, list(dnt_terms_in_sources(glossary, [p.source])),
+    ], ensure_ascii=False, default=str).encode("utf-8")).hexdigest() for p in job["payloads"]]
+
+
+def _send_cloud_jobs(provider, jobs, language, locale, model, cfg, register, report) -> list[list[str | None]]:
+    """Send the texts no waiting batch has an answer for."""
     if not jobs:
         return []
     requests: list[CompletionRequest] = []
@@ -155,19 +211,20 @@ def translate_cloud_async_batches(
             system, user, payloads, language, locale, model, cfg, schema,
             custom_id=f"{locale}-{i}",
         ))
+        requests[-1].item_ids = job["item_ids"]
     try:
         with log_heartbeat(
             f"cloud async batch of {len(requests)} LLM call(s)",
             reporter=report,
         ):
-            texts = provider.complete_many(requests)
-        _bill_cloud(cfg, provider, locale, model)
+            texts = metered_complete_many(cfg, provider, locale, requests)
     except PartialBatchError as exc:
-        # Succeeded items were paid for: bill the batch and keep them; failed
+        # Succeeded items were paid for: keep them; failed
         # jobs come back as all-None and are retried like any failed key.
         report(f"    WARN: cloud async batch partly failed: {exc}")
-        _bill_cloud(cfg, provider, locale, model)
         texts = list(exc.results)
+    except BatchPendingError:
+        raise  # already paid for: the caller leaves these texts to the next run
     except ProviderError as exc:
         report(f"    WARN: cloud async batch error: {exc}")
         return [[None] * len(job["payloads"]) for job in jobs]
@@ -262,11 +319,13 @@ def _translate_batch(
     schema = {**BATCH_SCHEMA, "minItems": len(payloads), "maxItems": len(payloads)}
     try:
         with log_heartbeat(f"translating batch of {len(payloads)}", reporter=report):
-            raw = provider.complete(_batch_completion_request(
+            raw = metered_complete(cfg, provider, locale, _batch_completion_request(
                 system, user, payloads, language, locale, model, cfg, schema,
             ))
-        _bill_cloud(cfg, provider, locale, model)
         results = _parse_batch(raw, len(payloads))
+    except OutputLimitError as exc:
+        report(f"    WARN: {exc}")  # the backend works, this batch was too long: the texts go one by one
+        results = [None] * len(payloads)
     except ProviderError as exc:
         # Dead provider: do not fan out to N singles (up to ~1h of timeouts).
         report(f"    WARN: batch provider error (no singles fallback): {exc}")
@@ -404,7 +463,7 @@ def _translate_one_with_samples(
             )
             est_out = max(128, estimate_tokens(len(payload.source), locale) * 3 + 64)
             opts = {**opts, "max_tokens": est_out, "prompt_cache_key": f"ll:{locale}"}
-            text = provider.complete(CompletionRequest(
+            text = metered_complete(cfg, provider, locale, CompletionRequest(
                 prompt=user,
                 system=system,
                 model=gen_model,
@@ -413,7 +472,6 @@ def _translate_one_with_samples(
                 source_texts=[payload.source], target_locale=locale,
                 images=[payload.image_b64] if payload.image_b64 else None,
             ))
-            _bill_cloud(cfg, provider, locale, gen_model)
             cand = (text or "").strip()
         except ProviderError as exc:
             report(f"    WARN: {exc}")
@@ -459,7 +517,7 @@ def _translate_one_with_samples(
         refine_reason: str | None = None
         for _ in range(3):
             try:
-                improved = provider.complete(CompletionRequest(
+                improved = metered_complete(cfg, provider, locale, CompletionRequest(
                     prompt=build_refine_prompt(
                         payload, best, language, cfg.domain, glossary_block,
                         register=register,
@@ -472,7 +530,6 @@ def _translate_one_with_samples(
                     options={**opts_base, "temperature": 0.3},
                     source_texts=[payload.source], target_locale=locale,
                 ))
-                _bill_cloud(cfg, provider, locale, model)
                 improved = improved.strip()
             except ProviderError:
                 break
@@ -534,7 +591,7 @@ def _retry_rejected(
             locale=locale, family=cfg.prompt_family_for(locale),
             style_notes=cfg.style_for(locale, model)[1],
         )
-        text = provider.complete(CompletionRequest(
+        text = metered_complete(cfg, provider, locale, CompletionRequest(
             prompt=user,
             system=system,
             model=model,
@@ -542,7 +599,6 @@ def _retry_rejected(
             options={"target_lang": locale, "locale": locale},
             source_texts=[payload.source], target_locale=locale,
         ))
-        _bill_cloud(cfg, provider, locale, model)
     except ProviderError as exc:
         report(f"    WARN: {exc}")
         return None, reason
@@ -581,12 +637,11 @@ def _shorten(provider, item, translated, language, max_chars, model,
         style_notes=cfg.style_for(item.locale, model)[1], locale=item.locale,
     )
     try:
-        shortened = provider.complete(CompletionRequest(
+        shortened = metered_complete(cfg, provider, item.locale, CompletionRequest(
             prompt=prompt, model=model, timeout_s=cfg.provider.timeout_shorten_s,
             options={"target_lang": item.locale, "locale": item.locale},
             source_texts=[translated], target_locale=item.locale,
         ))
-        _bill_cloud(cfg, provider, item.locale, model)
     except ProviderError:
         return translated
 
@@ -616,6 +671,7 @@ def _flush(
     history: HistoryStore | None = None,
     pending_history: list[tuple[str, HistoryEvent]] | None = None,
     baselines: dict | None = None,
+    undo=None,
 ):
     """Write pending catalogue/state/scores/history. Returns FlushResult."""
     from .checkpoint import flush_pending
@@ -623,7 +679,7 @@ def _flush(
     return flush_pending(
         cfg, catalog, state, scores, pending, history, pending_history,
         history_compact_every=cfg.history_compact_every,
-        baselines=baselines,
+        baselines=baselines, undo=undo,
     )
 
 

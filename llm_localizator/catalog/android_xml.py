@@ -26,7 +26,7 @@ from __future__ import annotations
 import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
-from xml.sax.saxutils import escape as xml_escape
+from ..core.xmltext import escape as xml_escape
 
 from ..core.plurals import (
     ANDROID_QUANTITIES, PluralSet, build_icu_plural, format_to_hash, hash_to_format, older_plural_reading, parse_icu_plural,

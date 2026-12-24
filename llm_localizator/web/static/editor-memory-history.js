@@ -6,7 +6,6 @@
   function currentPayload() { return ED.currentPayload.apply(this, arguments); }
   function el() { return ED.el.apply(this, arguments); }
   function fullEditDistance() { return ED.fullEditDistance.apply(this, arguments); }
-  function openRow() { return ED.openRow.apply(this, arguments); }
   function post() { return ED.post.apply(this, arguments); }
   var state = ED.state;
   function uiT() { return ED.uiT.apply(this, arguments); }
@@ -480,7 +479,10 @@
               namespace: row.namespace,
               key: row.key,
               value: event.next || event.prev || "",
-            }).then(function () { openRow(row); });
+            }).then(function () {
+              LLMApi.drafts.drop(ED.draftId(row, state.locale));  // the restored text is what was asked for
+              ED.reloadRow(row);
+            });
           });
           line.appendChild(restore);
           pane.appendChild(line);

@@ -28,7 +28,7 @@ from ..catalog.flags import FlagStore
 from ..catalog.history import HistoryStore
 from ..catalog.io import atomic_write_text
 from ..catalog.review_queue import open_review_queue
-from ..catalog.scores import ScoreStore
+from ..catalog.scores import ScoreStore, score_matches_text
 from ..catalog.state import StateStore, is_verified, now_iso
 from ..core.hash import src_hash
 from ..core.workflow_rules import block_at, eval_cond, next_position
@@ -383,8 +383,15 @@ class _Run:
                     self.stats["verified"] += 1
                     self.log(f"{tag}: verify{suffix}")
                     continue
+                # The decision was made on the score: approve only the text that score belongs to.
+                text = self.catalog.load(locale, ns).get(key)
+                row = self.scores.get(locale, ns, key)
+                if row and isinstance(text, str) and not score_matches_text(row, text):
+                    self.log(f"{tag}: not verified, the text changed after it was scored")
+                    continue
                 result = verify_translation(
                     self.cfg, locale=locale, namespace=ns, key=key, verified_by="workflow",
+                    expected=text if isinstance(text, str) else None,
                 )
                 if result.get("ok"):
                     self.stats["verified"] += 1

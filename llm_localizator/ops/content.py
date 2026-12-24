@@ -35,7 +35,7 @@ def op_content_status(cfg: ProjectConfig, name: str, *, missing: bool = False) -
     try:
         units = _load()
     except (ContentAPIError, ValueError) as exc:
-        return OpResult(ok=False, exit_code=1, command="status", summary=str(exc))
+        return OpResult.fail("status", str(exc))
 
     locales = _content_locales(cfg, None)
     counts: Counter[str] = Counter()
@@ -99,7 +99,7 @@ def op_content_translate(
         client = ContentClient(url, token, opener=opener)
         units = client.list_units()
     except ContentAPIError as exc:
-        return OpResult(ok=False, exit_code=1, command="translate", summary=str(exc))
+        return OpResult.fail("translate", str(exc))
 
     locales = _content_locales(cfg, list(req.locales) if req.locales else None)
     work = plan_writes(units, locales, force=req.force)
@@ -131,7 +131,6 @@ def op_content_translate(
         paying_cloud_kind,
         resolve_translation_model,
     )
-    from ..providers import record_provider_spend
     if not req.dry_run:
         from .translate import _cloud_block
         blocked = _cloud_block(cfg, req)
@@ -165,9 +164,7 @@ def op_content_translate(
             backend = provider or provider_for_locale(cfg, cell.locale, report=report)
         try:
             with active_hold(hold_id):
-                text = complete_unit(backend, unit, cell.locale, model=model, domain=domain)
-                if cloud_kind:
-                    record_provider_spend(cfg, backend, cell.locale, model=model)
+                text = complete_unit(backend, unit, cell.locale, model=model, domain=domain, project=cfg)
             client.put_translation(unit.id, cell.locale, translation_body(
                 unit, text, provider=kind, model=model,
             ))
@@ -212,7 +209,7 @@ def _queue(cfg: ProjectConfig, req: TranslateRequest, name: str) -> OpResult:
     try:
         outcome = submit(cfg, "translate", overrides)
     except TaskqueueNotFound as exc:
-        return OpResult(ok=False, exit_code=1, command="translate", summary=str(exc))
+        return OpResult.fail("translate", str(exc))
     return OpResult(
         ok=outcome.ok,
         exit_code=outcome.exit_code,

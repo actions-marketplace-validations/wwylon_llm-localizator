@@ -8,24 +8,32 @@ from .base import LocaleProfile, regex_check
 
 # Masculine-personal nouns used in UIs (players, users, people). After 2–4 they
 # take the collective numeral and the genitive plural: "dwóch graczy", never
-# "dwa gracze". The nominative plural of these nouns ends in -cy/-dzy/-rzy/-owie
-# or is listed here.
+# "dwa gracze". They are listed: an ending such as -cy or -rzy also fits "2 przy
+# oknie", "godzina 2 nocy" and "2 tysięcy".
 _PERSONAL_PLURALS = (
     r"gracze|użytkownicy|uczestnicy|partnerzy|przeciwnicy|obrońcy|tłumacze|"
     r"administratorzy|autorzy|operatorzy|członkowie|rozgrywający|rozdający|"
-    r"\w+(?:cy|dzy|rzy|owie)"
+    r"zawodnicy|pracownicy|kierownicy|współpracownicy|goście|widzowie|uczniowie|studenci|nauczyciele|"
+    r"klienci|odbiorcy|nadawcy|sprzedawcy|dostawcy|wydawcy|twórcy|wykonawcy|zwycięzcy|kierowcy|mieszkańcy|"
+    r"właściciele|przyjaciele|koledzy|moderatorzy|redaktorzy|recenzenci|lekarze|sędziowie|abonenci|subskrybenci"
 )
 # Nominative plurals of common UI nouns. After 5+ (and 12–14) Polish needs the
 # genitive plural: "5 plików", never "5 pliki".
 _FEW_FORMS = (
     r"pliki|modele|obrazy|obrazki|lewy|gry|punkty|karty|rozdania|zadania|"
-    r"elementy|wyniki|minuty|sekundy|godziny|dni|klucze|wiersze|kolumny|strony"
+    r"elementy|wyniki|minuty|sekundy|godziny|klucze|wiersze|kolumny|strony"
 )
-_FIVE_PLUS = r"(?:[5-9]|1[0-9]|[2-9][05-9]|pięć|sześć|siedem|osiem|dziewięć|dziesięć|wiele|kilka)"
+# A whole number, not the tail of "2,5" or "v2.5". ("dni" is not listed: "5 dni" is right.)
+_NUMBER_START = r"(?<![\w.,:/–-])"
+_FIVE_PLUS = (
+    rf"(?:{_NUMBER_START}(?:[05-9]|\d*(?:1[0-9]|[02-9][015-9]))|"
+    r"\b(?:pięć|sześć|siedem|osiem|dziewięć|dziesięć|wiele|kilka))"
+)
 
 PROFILE = LocaleProfile(
     code="pl",
     name="Polish",
+    name_ending=3,
     stopwords=frozenset("i w na się nie jest do z dla oraz lub że przez tylko każdy bez jak po a to o od za".split()),
     letters="ąćęłńóśźż",
     plural_categories=("one", "few", "many", "other"),
@@ -73,7 +81,7 @@ PROFILE = LocaleProfile(
     grammar_checks=(
         regex_check(
             "pl-numeral-personal",
-            rf"(?i)\b(?:dwa|trzy|cztery|[2-4])\s+(?:{_PERSONAL_PLURALS})\b",
+            rf"(?i)(?:\b(?:dwa|trzy|cztery)|{_NUMBER_START}[2-4])\s+(?:{_PERSONAL_PLURALS})\b",
             "after 2-4, people take the collective numeral and genitive "
             "('dwóch graczy', '2 graczy'), not 'dwa gracze'",
             good="Dwóch graczy przy stole",
@@ -81,7 +89,7 @@ PROFILE = LocaleProfile(
         ),
         regex_check(
             "pl-numeral-genitive",
-            rf"(?i)\b{_FIVE_PLUS}\s+(?:{_FEW_FORMS})\b",
+            rf"(?i){_FIVE_PLUS}\s+(?:{_FEW_FORMS})\b",
             "after 5+ (and 12-14) use the genitive plural ('5 plików', '7 lew'), "
             "not the 2-4 form",
             good="Pobrano 5 plików",

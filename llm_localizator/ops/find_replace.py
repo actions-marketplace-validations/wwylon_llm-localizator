@@ -2,6 +2,7 @@
 
 Previews every changed key with its before and after text. Without ``confirm`` nothing is
 written. Applying needs ``keys`` (``namespace.key``), so the person ticks what to change.
+A text that is no longer the one in ``expected`` (what the person saw in the preview) is skipped.
 Each result is checked by the normal validator, verified and locked keys are skipped, and
 writes are stamped as human edits with ``trigger=find-replace`` (ADR-19, ADR-48).
 """
@@ -11,7 +12,7 @@ from __future__ import annotations
 import re
 
 from ..catalog import catalog_for
-from ..catalog.mutation_lock import project_mutation_lock
+from ..catalog.mutation_lock import lock_when
 from ..catalog.state import is_locked, is_verified
 from ..core.standards import get_standard
 from ..core.validate import check_max_chars, validate_translation
@@ -25,7 +26,7 @@ MAX_ROWS = 500
 
 
 def _fail(summary: str) -> OpResult:
-    return OpResult(ok=False, exit_code=64, command="find-replace", summary=summary, lines=[summary])
+    return OpResult.fail("find-replace", summary, exit_code=64, lines=[summary])
 
 
 def _replace(text: str, find: str, repl: str, case_sensitive: bool) -> str:
@@ -42,6 +43,11 @@ def _replace(text: str, find: str, repl: str, case_sensitive: bool) -> str:
 
 
 def op_find_replace(cfg: ProjectConfig, req: FindReplaceRequest) -> OpResult:
+    with lock_when(cfg, req.confirm and not req.dry_run):
+        return _find_replace(cfg, req)
+
+
+def _find_replace(cfg: ProjectConfig, req: FindReplaceRequest) -> OpResult:
     locale = req.locale
     if not req.find:
         return _fail("find-replace needs text to find")
@@ -70,7 +76,9 @@ def op_find_replace(cfg: ProjectConfig, req: FindReplaceRequest) -> OpResult:
                 continue
             row = {"namespace": ns, "key": key, "before": current, "after": after, "skip": None}
             entry = stores.state.entry(locale, ns, key)
-            if is_locked(entry):
+            if (req.expected or {}).get(f"{ns}.{key}", current) != current:
+                row["skip"] = "changed since the preview"
+            elif is_locked(entry):
                 row["skip"] = "locked"
             elif is_verified(entry):
                 row["skip"] = "verified"
@@ -93,30 +101,27 @@ def op_find_replace(cfg: ProjectConfig, req: FindReplaceRequest) -> OpResult:
     apply = bool(req.confirm and not req.dry_run and todo)
     written: list[str] = []
     if apply:
-        with project_mutation_lock(cfg):
-            pending: list = []
-            by_ns: dict[str, dict[str, str]] = {}
-            for r in todo:
-                by_ns.setdefault(r["namespace"], {})[r["key"]] = r["after"]
-            for ns, updates in by_ns.items():
-                source_map = catalog.load(cfg.source_locale, ns)
-                target = catalog.load(locale, ns)
-                catalog.write(locale, ns, updates, source=source_map)
-            for r in todo:
-                ns, key = r["namespace"], r["key"]
-                record_candidate(
-                    state=stores.state, scores=stores.scores, history=stores.history,
-                    locale=locale, namespace=ns, key=key,
-                    source=catalog.load(cfg.source_locale, ns)[key],
-                    previous=r["before"], text=r["after"], model="human", quality_score=1.0,
-                    quality_signals=[f"find-replace {req.find!r}"], trigger="find-replace",
-                    status="human", provider="human", pending_history=pending,
-                    record_score=False,
-                )
-                written.append(f"{ns}.{key}")
-            for loc, event in pending:
-                stores.history.append(loc, event)
-            stores.state.save_all([locale])
+        pending: list = []
+        by_ns: dict[str, dict[str, str]] = {}
+        for r in todo:
+            by_ns.setdefault(r["namespace"], {})[r["key"]] = r["after"]
+        for ns, updates in by_ns.items():
+            catalog.write(locale, ns, updates, source=catalog.load(cfg.source_locale, ns))
+        for r in todo:
+            ns, key = r["namespace"], r["key"]
+            record_candidate(
+                state=stores.state, scores=stores.scores, history=stores.history,
+                locale=locale, namespace=ns, key=key,
+                source=catalog.load(cfg.source_locale, ns)[key],
+                previous=r["before"], text=r["after"], model="human", quality_score=1.0,
+                quality_signals=[f"find-replace {req.find!r}"], trigger="find-replace",
+                status="human", provider="human", pending_history=pending,
+                record_score=False,
+            )
+            written.append(f"{ns}.{key}")
+        for loc, event in pending:
+            stores.history.append(loc, event)
+        stores.state.save_all([locale])
     lines = [
         f"{r['namespace']}.{r['key']}: {r['before']} -> {r['after']}"
         + (f"  [skipped: {r['skip']}]" if r["skip"] else "")

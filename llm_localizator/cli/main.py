@@ -15,7 +15,6 @@ import time
 
 from ..projects import ConfigError
 from ..catalog.mutation_lock import MutationLockTimeout
-from ..providers.base import ProviderError
 from .parsers import DEFAULT_MARKETING_PORT, DEFAULT_WEB_PORT, add_project_args, build_parser
 
 # Parser builders live in ``cli/parsers/`` (one module per command group); these names stay importable from here.
@@ -60,6 +59,7 @@ _DIRECT_COMMANDS: dict[str, tuple[str, str]] = {
         "pseudo": ("cmd_glossary", "run_pseudo"),
         "pack": ("cmd_pack", "run_pack"),
         "unpack": ("cmd_pack", "run_unpack"),
+        "batches": ("cmd_batches", "run"),
         "analytics": ("cmd_analytics", "run"),
         "metrics": ("cmd_metrics", "run"),
         "badge": ("cmd_badge", "run"),
@@ -82,6 +82,7 @@ _DIRECT_COMMANDS: dict[str, tuple[str, str]] = {
         "watch": ("cmd_watch", "run"),
         "hard-keys": ("cmd_hard_keys", "run"),
         "explain-scan": ("cmd_explain_scan", "run"),
+        "explain-skip": ("cmd_explain_skip", "run"),
         "adopt": ("cmd_adopt", "run"),
         "git-merge": ("cmd_git_merge", "run"),
         "reconcile": ("cmd_reconcile", "run"),
@@ -133,9 +134,12 @@ _DIRECT_COMMANDS: dict[str, tuple[str, str]] = {
         "import": ("cmd_export", "import_cmd"),
         "doctor": ("cmd_doctor", "run"),
         "estimate-cost": ("cmd_estimate_cost", "run"),
+        "undo": ("cmd_undo", "run"),
+        "preview": ("cmd_estimate_cost", "run_preview"),
         "term-report": ("cmd_process", "run_term_report"),
         "runtime": ("cmd_web_runtime", "run_runtime"),
         "check-keys": ("cmd_web_runtime", "run_check_keys"),
+        "settings-schema": ("cmd_settings_schema", "run"),
         "check-roundtrip": ("cmd_web_runtime", "run_check_roundtrip"),
         "release-freeze": ("cmd_process", "run_release_freeze"),
         "release-diff": ("cmd_process", "run_release_diff"),
@@ -162,6 +166,13 @@ def _record(args: argparse.Namespace, code: int, seconds: float) -> None:
         cfg, args.command, source="cli", locales=getattr(args, "locales", None) or getattr(args, "locale", None),
         exit_code=code, seconds=seconds, summary="preview" if getattr(args, "dry_run", False) else "",
     )
+
+
+def _provider_error() -> type[Exception]:
+    """Asked for only when a command fails: the providers load the HTTP libraries, which most commands never use."""
+    from ..providers.base import ProviderError
+
+    return ProviderError
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -208,7 +219,7 @@ def _run(args: argparse.Namespace) -> int:
     except ConfigError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_USAGE
-    except ProviderError as exc:
+    except _provider_error() as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_ERRORS
     except MutationLockTimeout as exc:

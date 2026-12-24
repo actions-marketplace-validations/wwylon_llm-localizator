@@ -100,6 +100,28 @@
     }, opts.signal)).then(readJson);
   }
 
+  /** Post many items to a route that takes ``items`` (at most 200 a request), one request after the other.
+      Resolves to one result per item, in order; a request that failed gives its error to each of its items. */
+  function apiPostItems(path, body, items) {
+    var results = [];
+    function next(start) {
+      if (start >= items.length) return results;
+      var part = items.slice(start, start + 200);
+      return apiPost(path, Object.assign({}, body, { items: part })).catch(function (err) {
+        return { error: String((err && err.message) || err) };
+      }).then(function (data) {
+        var got = (data && data.results) || [];
+        part.forEach(function (_item, i) {
+          var result = got[i] || { ok: false, error: (data && data.error) || "failed" };
+          localizeError(result);
+          results.push(result);
+        });
+        return next(start + 200);
+      });
+    }
+    return Promise.resolve(next(0));
+  }
+
   function apiBlob(path, query, opts) {
     opts = opts || {};
     var qs = params(query);
@@ -190,13 +212,71 @@
     };
   }
 
+  /**
+   * One guard per page (code health E6). ``load(name, promise)`` passes the answer on only when it is still wanted:
+   * no newer load was started and the page was not left. ``project()`` is the project whose data is on the screen,
+   * so a save goes there and not to the one just picked in the menu.
+   */
+  function onPage() {
+    var nav = global.__LLM_NAV_GEN || 0;
+    var latest = 0;
+    var shown = "";
+    return {
+      load: function (name, promise) {
+        var mine = (latest += 1);
+        function wanted() { return mine === latest && (global.__LLM_NAV_GEN || 0) === nav; }
+        return new Promise(function (resolve, reject) {
+          promise.then(function (data) {
+            if (!wanted()) return;
+            shown = name;
+            resolve(data);
+          }, function (err) { if (wanted()) reject(err); });
+        });
+      },
+      project: function () { return shown || project(); },
+    };
+  }
+
+  /**
+   * Text a person typed and did not save yet. It is kept for this browser tab, so changing a tab, a page of the list
+   * or the screen does not lose it. ``base`` is the saved text they started from: a save is refused when it changed.
+   */
+  var DRAFTS = "llm_drafts";
+  function readDrafts() {
+    try { return JSON.parse(sessionStorage.getItem(DRAFTS) || "{}") || {}; } catch (err) { return {}; }
+  }
+  function writeDrafts(all) {
+    try { sessionStorage.setItem(DRAFTS, JSON.stringify(all)); } catch (err) { /* storage full or off */ }
+  }
+  var drafts = {
+    id: function () { return JSON.stringify(Array.prototype.slice.call(arguments)); },
+    get: function (id) { return readDrafts()[id] || null; },
+    keep: function (id, value, base) {
+      var all = readDrafts();
+      var before = all[id];
+      all[id] = { value: value, base: before ? before.base : base };
+      writeDrafts(all);
+    },
+    rebase: function (id, base) {
+      var all = readDrafts();
+      if (all[id]) { all[id].base = base; writeDrafts(all); }
+    },
+    drop: function (id) {
+      var all = readDrafts();
+      if (id in all) { delete all[id]; writeDrafts(all); }
+    },
+  };
+
   global.LLMApi = {
+    onPage: onPage,
+    drafts: drafts,
     el: el,
     project: project,
     authHeaders: authHeaders,
     params: params,
     apiGet: apiGet,
     apiPost: apiPost,
+    apiPostItems: apiPostItems,
     apiBlob: apiBlob,
     apiStream: apiStream,
     onProjectReady: onProjectReady,

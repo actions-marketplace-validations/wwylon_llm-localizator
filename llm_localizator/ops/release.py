@@ -9,7 +9,7 @@ from ..catalog import catalog_for
 from ..catalog.io import atomic_write_text
 from ..core.hash import src_hash
 from ..projects import ProjectConfig
-from .types import OpResult, parse_csv_list
+from .types import OpResult
 from ..catalog.io import read_json
 
 __all__ = ["op_release_freeze", "op_release_diff"]
@@ -68,10 +68,7 @@ def op_release_freeze(
 def op_release_diff(cfg: ProjectConfig, *, name: str) -> OpResult:
     path = _path(cfg, name)
     if not path.exists():
-        return OpResult(
-            ok=False, exit_code=1, command="release-diff",
-            summary=f"no release {name!r}",
-        )
+        return OpResult.fail("release-diff", f"no release {name!r}")
     saved = read_json(path)
     frozen = saved.get("keys") or {}
     current = _snapshot(cfg, None, None)["keys"]
@@ -93,7 +90,3 @@ def op_release_diff(cfg: ProjectConfig, *, name: str) -> OpResult:
         summary=summary, lines=lines,
         data={"added": added, "removed": removed, "changed": changed},
     )
-
-
-def namespaces_from(value) -> list[str] | None:
-    return parse_csv_list(value)

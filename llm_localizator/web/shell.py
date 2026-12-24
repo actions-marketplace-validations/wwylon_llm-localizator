@@ -12,7 +12,6 @@ import json
 from dataclasses import dataclass
 from html import escape
 
-from ..ops.permissions import DEFAULT_MATRIX, OPERATIONS
 from .assets import document_style_links, static_href
 
 # Apply font/theme before first paint (appearance.js also runs later).
@@ -142,7 +141,7 @@ _PAGE_SCRIPTS = {
     "setup": ("/static/setup.js",),
     "users": ("/static/users.js",),
     "activity": ("/static/translator-activity.js",),
-    "history": ("/static/history.js",),
+    "history": ("/static/history.js", "/static/history-runs.js"),
     "screens": ("/static/screens.js",),
     "workflow": ("/static/workflow.js",),
     "branches": ("/static/branches.js",),
@@ -176,12 +175,6 @@ _I18N_KEYS = {
     "history": "nav_history",
     "screens": "nav_screens",
 }
-
-# Same order and defaults as ops.permissions. Settings JS locks Admin and
-# Translator×translate (W-08).
-def _permission_rows() -> tuple[tuple[str, tuple[bool, bool, bool, bool]], ...]:
-    return tuple((name, DEFAULT_MATRIX[name]) for name in OPERATIONS)
-
 
 def route_for_path(path: str) -> ShellRoute | None:
     """Exact path match. A trailing slash is a different path and misses."""
@@ -246,36 +239,6 @@ def token_snippet(token: str) -> str:
         "});"
         "};"
         "})();</script>"
-    )
-
-
-def _ops_markup(ui_labels: dict[str, str] | None = None) -> str:
-    labels = ui_labels or {}
-    return (
-        '<div id="ops-drawer" class="ops-panel" hidden>'
-        '<div class="ops-head">'
-        f'<strong data-i18n="nav_operations">{escape(labels.get("nav_operations", "Operations"))}</strong>'
-        f'<button type="button" class="btn" id="ops-close" data-i18n="op_close">'
-        f'{escape(labels.get("op_close", "Close"))}</button>'
-        "</div>"
-        '<div class="ops-body">'
-        '<nav id="ops-commands" class="ops-commands"></nav>'
-        '<div class="ops-main">'
-        '<p id="ops-desc" class="empty-state"></p>'
-        '<div id="ops-form"></div>'
-        '<div class="ops-actions">'
-        f'<button type="button" class="btn" id="ops-dry-btn" data-i18n="wf_run_dry">'
-        f'{escape(labels.get("wf_run_dry", "Dry run"))}</button>'
-        f'<button type="button" class="btn btn-primary" id="ops-run-btn" data-i18n="op_run">'
-        f'{escape(labels.get("op_run", "Run"))}</button>'
-        f'<button type="button" class="btn" id="ops-stop-btn" hidden data-i18n="op_stop">'
-        f'{escape(labels.get("op_stop", "Stop"))}</button>'
-        "</div>"
-        f'<pre class="ops-log" id="ops-log" data-i18n="op_output_empty">'
-        f'{escape(labels.get("op_output_empty", "Output appears here after you run an operation."))}</pre>'
-        "</div>"
-        "</div>"
-        "</div>"
     )
 
 

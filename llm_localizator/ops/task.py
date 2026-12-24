@@ -25,7 +25,7 @@ MAX_KEYS = 2000
 
 
 def _fail(summary: str) -> OpResult:
-    return OpResult(ok=False, exit_code=64, command="task", summary=summary, lines=[summary])
+    return OpResult.fail("task", summary, exit_code=64, lines=[summary])
 
 
 def _assignees(pairs: list[str] | None) -> dict[str, str] | None:

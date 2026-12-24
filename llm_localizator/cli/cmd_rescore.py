@@ -7,6 +7,7 @@ import argparse
 from ..ops.rescore import op_rescore
 from ..ops.types import RescoreRequest, parse_csv_list
 from ..projects import resolve
+from .output import print_result
 
 __all__ = ["run_submit", "run_execute"]
 
@@ -23,11 +24,7 @@ def run_submit(args: argparse.Namespace) -> int:
         below_score=getattr(args, "below_score", None),
         keys=parse_csv_list(getattr(args, "keys", None)),
     ))
-    if result.summary:
-        print(result.summary)
-    for line in result.lines:
-        print(line)
-    return result.exit_code
+    return print_result(result)
 
 
 def run_execute(args: argparse.Namespace) -> int:

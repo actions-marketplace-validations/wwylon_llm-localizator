@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from ..catalog import catalog_for
 from ..catalog.history import make_history_event
-from ..catalog.mutation_lock import project_mutation_lock
+from ..catalog.mutation_lock import lock_when
 from ..core.hash import src_hash as src_hash_of, structure_signature as structure_signature_of
 from ..core.icu import extract_placeholders
 from ..core.placeholders import is_placeholder_name, rename_placeholder
@@ -24,7 +24,7 @@ _TRIGGER = "placeholder-rename"
 
 
 def _fail(summary: str) -> OpResult:
-    return OpResult(ok=False, exit_code=1, command="rename-placeholder", summary=summary, lines=[summary])
+    return OpResult.fail("rename-placeholder", summary, lines=[summary])
 
 
 def _plan(cfg: ProjectConfig, catalog, req: PlaceholderRenameRequest):
@@ -59,6 +59,11 @@ def _plan(cfg: ProjectConfig, catalog, req: PlaceholderRenameRequest):
 
 
 def op_rename_placeholder(cfg: ProjectConfig, req: PlaceholderRenameRequest) -> OpResult:
+    with lock_when(cfg, req.confirm and not req.dry_run):
+        return _rename(cfg, req)
+
+
+def _rename(cfg: ProjectConfig, req: PlaceholderRenameRequest) -> OpResult:
     if not is_placeholder_name(req.old) or not is_placeholder_name(req.new):
         return _fail("--old and --new must be placeholder names (letters, digits, underscore)")
     if req.old == req.new:
@@ -91,42 +96,41 @@ def op_rename_placeholder(cfg: ProjectConfig, req: PlaceholderRenameRequest) -> 
         by_ns.setdefault(ns, {}).setdefault(loc, {})[key] = after
     touched: set[str] = set()
     pending = []
-    with project_mutation_lock(cfg):
-        for ns, per_locale in by_ns.items():
-            source = catalog.load(cfg.source_locale, ns)
-            src_updates = per_locale.get(cfg.source_locale, {})
-            catalog.save(cfg.source_locale, ns, {**source, **src_updates})
-            new_source = catalog.load(cfg.source_locale, ns)
-            for loc, updates in per_locale.items():
-                if loc == cfg.source_locale:
-                    continue
-                catalog.write(loc, ns, updates, source=new_source)
-        for ns, key, loc, before, after in changes:
+    for ns, per_locale in by_ns.items():
+        source = catalog.load(cfg.source_locale, ns)
+        src_updates = per_locale.get(cfg.source_locale, {})
+        catalog.save(cfg.source_locale, ns, {**source, **src_updates})
+        new_source = catalog.load(cfg.source_locale, ns)
+        for loc, updates in per_locale.items():
             if loc == cfg.source_locale:
                 continue
-            entry = stores.state.entry(loc, ns, key)
-            if not entry:
-                continue
-            old_src = next(b for n2, k2, l2, b, _a in changes
-                           if n2 == ns and k2 == key and l2 == cfg.source_locale)
-            new_src = next(a for n2, k2, l2, _b, a in changes
-                           if n2 == ns and k2 == key and l2 == cfg.source_locale)
-            if entry.get("src_sha") == src_hash_of(old_src):
-                entry["src_text"] = new_src
-                entry["src_sha"] = src_hash_of(new_src)
-                entry["structure_sig"] = structure_signature_of(new_src)
-                stores.state.record(loc, ns, key, entry)
-            pending.append((loc, make_history_event(
-                namespace=ns, key=key, prev=before, next_text=after,
-                model=str(entry.get("model") or ""), status=str(entry.get("status") or "machine"),
-                src_sha=str(entry.get("src_sha") or ""), trigger=_TRIGGER,
-                provider=entry.get("provider"), prev_src=old_src, next_src=new_src,
-            )))
-            touched.add(loc)
-        for loc in sorted(touched):
-            stores.state.save(loc)
-        for loc, event in pending:
-            stores.history.append(loc, event)
+            catalog.write(loc, ns, updates, source=new_source)
+    for ns, key, loc, before, after in changes:
+        if loc == cfg.source_locale:
+            continue
+        entry = stores.state.entry(loc, ns, key)
+        if not entry:
+            continue
+        old_src = next(b for n2, k2, l2, b, _a in changes
+                       if n2 == ns and k2 == key and l2 == cfg.source_locale)
+        new_src = next(a for n2, k2, l2, _b, a in changes
+                       if n2 == ns and k2 == key and l2 == cfg.source_locale)
+        if entry.get("src_sha") == src_hash_of(old_src):
+            entry["src_text"] = new_src
+            entry["src_sha"] = src_hash_of(new_src)
+            entry["structure_sig"] = structure_signature_of(new_src)
+            stores.state.record(loc, ns, key, entry)
+        pending.append((loc, make_history_event(
+            namespace=ns, key=key, prev=before, next_text=after,
+            model=str(entry.get("model") or ""), status=str(entry.get("status") or "machine"),
+            src_sha=str(entry.get("src_sha") or ""), trigger=_TRIGGER,
+            provider=entry.get("provider"), prev_src=old_src, next_src=new_src,
+        )))
+        touched.add(loc)
+    for loc in sorted(touched):
+        stores.state.save(loc)
+    for loc, event in pending:
+        stores.history.append(loc, event)
     data["applied"] = True
     return OpResult(
         ok=True, exit_code=0, command="rename-placeholder",

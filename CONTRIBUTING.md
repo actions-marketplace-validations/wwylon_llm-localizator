@@ -45,8 +45,12 @@ uv run python scripts/test_lane.py full    # full hermetic suite (before scanner
 uv run pytest -q
 # faster, in parallel (needs pytest-xdist):
 uv run pytest -q -n auto --dist loadfile -m "not slow and not ollama and not live_bridge and not browser"
-uvx ruff check llm_localizator
+uvx ruff check llm_localizator tests scripts
+uv run python scripts/check_types.py       # type errors may only go down
 ```
+
+`git config core.hooksPath .githooks` runs the quick checks before each commit. A new `except Exception` fails the check:
+name the errors, or say why it must catch everything with `# noqa: BLE001`.
 
 Browser tests need the `e2e` extra and Chromium (`uv run pytest -m browser`). Tests marked
 `ollama` need a running Ollama server with the model pulled.

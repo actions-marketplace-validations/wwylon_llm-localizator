@@ -283,7 +283,7 @@ def run_cell(
         if bt_model != cell.model and callable(stop):
             try:
                 stop(model)
-            except Exception:  # best effort; a failed unload must not end the run
+            except Exception:  # best effort; a failed unload must not end the run  # noqa: BLE001
                 pass
 
     with log_heartbeat(f"bakeoff {label}", interval_s=45.0, reporter=report):
@@ -454,7 +454,7 @@ def run_bakeoff(
         if model and callable(stop):
             try:
                 stop(model)
-            except Exception:  # best effort; a failed unload must not end the run
+            except Exception:  # best effort; a failed unload must not end the run  # noqa: BLE001
                 pass
 
     for index, cell in enumerate(cells):

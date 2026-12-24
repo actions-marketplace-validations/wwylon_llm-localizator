@@ -5,11 +5,14 @@ from __future__ import annotations
 import base64
 from pathlib import Path
 
+import pytest
+
 from llm_localizator.projects.demo import DEMO_NAME, seed_demo
 from llm_localizator.web.post_policy import POST_POLICY
 from llm_localizator.web.projects_pack import pack_download, relocate, restore_pack
 
 
+@pytest.mark.slow
 def test_download_preview_and_restore_as_copy(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("LLM_LOCALIZE_HOME", str(tmp_path / "home"))
     config = seed_demo()

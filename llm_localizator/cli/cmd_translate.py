@@ -14,6 +14,7 @@ from ..pipeline.translate import run_translation
 from ..projects import resolve
 from ..providers import project_provider
 from ..reporting import report
+from .output import print_result
 
 __all__ = ["run_submit", "run_execute"]
 
@@ -61,11 +62,7 @@ def run_submit(args: argparse.Namespace, job: str = "translate") -> int:
     # *job* is always "translate" here (cli.main routes documents/review to
     # cmd_documents); the parameter stays for the shared run_submit signature.
     result = op_translate(cfg, request_from_args(args, batch_size=cfg.translate_batch_size or 10))
-    if result.summary:
-        print(result.summary)
-    for line in result.lines:
-        print(line)
-    return result.exit_code
+    return print_result(result)
 
 
 def _flagged_keys(cfg) -> dict[str, set[str]]:
@@ -90,11 +87,7 @@ def run_execute(args: argparse.Namespace) -> int:
             submit=False,
             pre_translate=bool(getattr(args, "pre_translate", False)),
         ))
-        if result.summary:
-            print(result.summary)
-        for line in result.lines:
-            print(line)
-        return result.exit_code
+        return print_result(result)
     catalog = catalog_for(cfg)
     provider = project_provider(cfg)
 
@@ -102,17 +95,20 @@ def run_execute(args: argparse.Namespace) -> int:
         cfg.apply_model_override(args.model)
 
     only_keys = None
-    manifest = getattr(args, "manifest", None)
-    if manifest:
-        from pathlib import Path
-
-        from ..pipeline.manifest import only_keys_from
+    force = args.force
+    manifest, preview = getattr(args, "manifest", None), getattr(args, "preview", None)
+    if manifest or preview:
+        from ..catalog import StateStore
+        from ..pipeline.manifest import read_plan
 
         try:
-            only_keys = only_keys_from(Path(manifest))
+            plan = read_plan(cfg, catalog, StateStore(cfg.state_root()), path=manifest, preview=preview, force=force)
         except (OSError, ValueError) as exc:
-            print(f"error: cannot read manifest {manifest}: {exc}")
+            print(f"error: cannot read {'preview' if preview else 'manifest'} {preview or manifest}: {exc}")
             return 1
+        for message in plan.messages():
+            print(message)
+        only_keys, force = plan.only_keys, plan.force
         if not only_keys:
             print("(100%) The manifest lists no keys - nothing to do.")
             return 0
@@ -141,7 +137,8 @@ def run_execute(args: argparse.Namespace) -> int:
         locales=args.locales,
         namespaces=parse_csv_list(args.namespace),
         batch_size=args.batch_size or cfg.translate_batch_size or 10,
-        force=args.force,
+        force=force,
+        chosen=bool(preview),
         dry_run=args.dry_run,
         only_keys=only_keys,
         named_keys=named,

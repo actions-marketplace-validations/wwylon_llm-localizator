@@ -538,3 +538,14 @@ def test_resume_stalled_running(tmp_path, monkeypatch) -> None:
     assert res is not None and res.ok
     assert wr.load_run(cfg, rid)["status"] == "done"
     assert len(ReviewQueue(cfg.review_root()).list_tickets("pl")) == 3
+
+
+def test_verify_skips_a_text_that_changed_after_it_was_scored(tmp_path) -> None:
+    """The decision was made on the score of another text (code health O3)."""
+    cfg = _project(tmp_path)
+    path = tmp_path / "messages" / "pl" / "app.json"
+    path.write_text(json.dumps({"hi": "Another text", "mid": "M", "lo": "L"}), encoding="utf-8")
+    _cfg, res = _run(cfg, [{**_cond(0.6), "then": [{"type": "verify"}]}])
+    state = StateStore(cfg.state_root())
+    assert not state.entry("pl", "app", "hi").get("verified_at"), res.lines
+    assert state.entry("pl", "app", "mid").get("verified_at"), res.lines

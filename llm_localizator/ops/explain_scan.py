@@ -271,12 +271,12 @@ def explain_line(cfg: ProjectConfig, rel: str, line: int | None, adapter: str | 
 
 def op_explain_scan(cfg: ProjectConfig, req: ExplainScanRequest) -> OpResult:
     if not req.target.strip():
-        return OpResult(False, 2, "explain-scan", "give a file, or file:line", data={})
+        return OpResult.fail("explain-scan", "give a file, or file:line", exit_code=2, data={})
     rel, line = _split_target(req.target)
     try:
         data = explain_line(cfg, rel, line, req.adapter)
     except ValueError as exc:   # unknown adapter
-        return OpResult(False, 2, "explain-scan", str(exc), data={})
+        return OpResult.fail("explain-scan", str(exc), exit_code=2, data={})
     lines = [f"{data['file']}:{data['line']}" if data["line"] else data["file"]]
     lines += [f"  {s['step']}: {s['verdict']}" for s in data["steps"]]
     if data.get("source"):

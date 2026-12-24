@@ -65,7 +65,7 @@ def _op_review_body(cfg, req, *, enqueue: bool, report: Reporter | None) -> OpRe
                 data={"submitted": any_ok, "taskIds": task_ids},
             )
         except TaskqueueNotFound as exc:
-            return OpResult(ok=False, exit_code=1, command="review", summary=str(exc))
+            return OpResult.fail("review", str(exc))
 
     # Local run when not enqueued (tq missing or inline).
     catalog = catalog_for(cfg)
@@ -98,6 +98,7 @@ def _op_review_body(cfg, req, *, enqueue: bool, report: Reporter | None) -> OpRe
         total.corrected += partial.corrected
         total.rejected.extend(partial.rejected)
         total.unanswered += partial.unanswered
+        total.changed += partial.changed
         unknown_sets.append(set(partial.unknown_keys))
 
     unknown = sorted(set.intersection(*unknown_sets)) if unknown_sets and req.keys else []
@@ -108,6 +109,7 @@ def _op_review_body(cfg, req, *, enqueue: bool, report: Reporter | None) -> OpRe
         f"checked {total.checked}, approved {total.approved}, "
         f"corrected {total.corrected}, rejected {len(total.rejected)}"
         + (f", {total.unanswered} not answered" if total.unanswered else "")
+        + (f", {total.changed} changed meanwhile" if total.changed else "")
         + (" (dry-run)" if req.dry_run else "")
     )
     return OpResult(
@@ -122,6 +124,7 @@ def _op_review_body(cfg, req, *, enqueue: bool, report: Reporter | None) -> OpRe
             "corrected": total.corrected,
             "rejected": len(total.rejected),
             "unanswered": total.unanswered,
+            "changed": total.changed,
             "unknownKeys": unknown,
             "dryRun": req.dry_run,
         },

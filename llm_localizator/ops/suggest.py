@@ -22,7 +22,7 @@ __all__ = ["op_suggest"]
 
 
 def _fail(summary: str, code: int = 64) -> OpResult:
-    return OpResult(ok=False, exit_code=code, command="suggest", summary=summary, lines=[summary])
+    return OpResult.fail("suggest", summary, exit_code=code, lines=[summary])
 
 
 def op_suggest(cfg: ProjectConfig, req: SuggestRequest) -> OpResult:

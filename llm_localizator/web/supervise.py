@@ -67,7 +67,7 @@ def agent_batches(
 
     Each batch: ``id``, ``locale``, ``agent``, ``started``, ``ended``, ``total``,
     ``risk`` counts (high / mid / ok / unscored) and ``keys`` (namespace, key, score,
-    risk), worst first.
+    risk, value), worst first.
     """
     history = st.history_store()
     scores = st.scores_store()
@@ -119,7 +119,9 @@ def agent_batches(
                     score = float(row["quality_score"])
                 except (TypeError, ValueError):
                     score = None
-            keys.append({"namespace": ns, "key": key, "score": score, "risk": _risk(score)})
+            # The text goes along, so "Approve all" approves what was there when the inbox was opened.
+            keys.append({"namespace": ns, "key": key, "score": score, "risk": _risk(score),
+                         "value": st.catalog.load(locale, ns).get(key) or ""})
         if not keys:
             continue
         order = {"high": 0, "mid": 1, "unscored": 2, "ok": 3}

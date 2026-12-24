@@ -9,6 +9,7 @@ import sys
 from ..ops.screenshot_link import op_screenshot_link
 from ..ops.types import ScreenshotLinkRequest
 from ..projects import resolve
+from .output import print_result
 
 __all__ = ["run"]
 
@@ -27,7 +28,4 @@ def run(args: argparse.Namespace) -> int:
     if not result.ok:
         print(result.summary, file=sys.stderr)
         return result.exit_code
-    print(result.summary)
-    for line in result.lines:
-        print(line)
-    return result.exit_code
+    return print_result(result)

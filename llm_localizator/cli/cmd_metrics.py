@@ -8,6 +8,7 @@ import json
 from ..ops.metrics import op_metrics
 from ..ops.types import MetricsRequest
 from ..projects import resolve
+from .output import print_result
 
 __all__ = ["run"]
 
@@ -26,7 +27,5 @@ def run(args: argparse.Namespace) -> int:
     elif args.fmt == "json":
         print(json.dumps(result.data, indent=2))
     else:
-        print(result.summary)
-        for line in result.lines:
-            print(line)
+        return print_result(result)
     return result.exit_code

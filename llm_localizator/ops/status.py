@@ -156,7 +156,7 @@ def _collect(cfg, catalog, state: StateStore | None) -> list[LocaleStatus]:
     return out
 
 
-def collect_missing(cfg, catalog) -> dict[str, list[tuple[str, str, str]]]:
+def collect_missing(cfg, catalog, locales: list[str] | None = None) -> dict[str, list[tuple[str, str, str]]]:
     """Return {locale: [(namespace, key, reason)]}.
 
     ``missing``: no translation in the file. ``unrecorded``: a translation is in the file but has no
@@ -167,7 +167,7 @@ def collect_missing(cfg, catalog) -> dict[str, list[tuple[str, str, str]]]:
     namespaces = cfg.namespaces_for(catalog)
     notes = ContextNotes(cfg.context_dir)
     out: dict[str, list[tuple[str, str, str]]] = {}
-    for locale in cfg.targets:
+    for locale in cfg.targets if locales is None else locales:
         items: list[tuple[str, str, str]] = []
         for ns in namespaces:
             source = catalog.load(cfg.source_locale, ns)
@@ -182,7 +182,9 @@ def collect_missing(cfg, catalog) -> dict[str, list[tuple[str, str, str]]]:
                     continue
                 entry = state.entry(locale, ns, key) if state else None
                 if entry is None:
-                    items.append((ns, key, "unrecorded"))
+                    value = target[key]
+                    filled = isinstance(value, str) and value.strip() and value != src
+                    items.append((ns, key, "unrecorded" if filled else "missing"))
                 elif needs_translation(src, entry, **notes.stale_args(ns, key)):
                     items.append((ns, key, "stale"))
         out[locale] = items
@@ -196,7 +198,7 @@ def _file_collection_status(cfg: ProjectConfig, req: StatusRequest) -> OpResult:
         coll = get_collection(cfg, req.collection)
         files = list_collection_files(cfg, coll.name, list(cfg.targets))
     except ValueError as exc:
-        return OpResult(ok=False, exit_code=64, command="status", summary=str(exc))
+        return OpResult.fail("status", str(exc), exit_code=64)
     lines = [f"{coll.name}: {len(files)} file(s)"]
     for row in files:
         stale = [
@@ -289,7 +291,7 @@ def _op_status(cfg: ProjectConfig, req: StatusRequest, *, catalog=None) -> OpRes
         try:
             coll = get_collection(cfg, req.collection)
         except ValueError as exc:
-            return OpResult(ok=False, exit_code=64, command="status", summary=str(exc))
+            return OpResult.fail("status", str(exc), exit_code=64)
         if coll.kind == "remote":
             return op_content_status(cfg, coll.name, missing=req.missing)
         return _file_collection_status(cfg, req)

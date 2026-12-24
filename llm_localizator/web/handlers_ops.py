@@ -93,7 +93,7 @@ class OpsRoutesMixin:
             emit({"type": "result", **result})
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             return
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             emit({
                 "type": "result",
                 "ok": False,
@@ -159,10 +159,14 @@ class OpsRoutesMixin:
             return self._send({"ok": False, "error": "a Translator may only list tasks"}, 403)
         from .auth import locale_allowed, resolve_locales
 
+        from ..ops.request_reader import FieldError, read_body
+
+        try:
+            body = read_body(cmd, body)
+        except FieldError as exc:
+            return self._send({"ok": False, "error": str(exc)}, 400)
         raw_locales = body.get("locales")
-        if isinstance(raw_locales, str):
-            raw_locales = [p.strip() for p in raw_locales.split(",") if p.strip()]
-        elif raw_locales is None and body.get("locale"):
+        if raw_locales is None and body.get("locale"):
             raw_locales = [body["locale"]]
         defaults = default_op_targets(cmd, st.cfg)
         limited = any(not locale_allowed(actor, loc) for loc in st.cfg.targets)
@@ -200,7 +204,7 @@ class OpsRoutesMixin:
         if cmd_key in ("guide", "status", "validate", "metrics"):
             try:
                 status_rows = cached_status_rows(st)
-            except Exception:
+            except Exception:  # noqa: BLE001
                 status_rows = None
         # Default list paths: reuse AppState caches (Settings Places, Ops metrics).
         if cmd_key == "places" and str(body.get("action") or "list") == "list":

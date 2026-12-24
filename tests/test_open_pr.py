@@ -106,12 +106,13 @@ def test_trailers_dedupe_skip_humans_without_names_and_old_edits(tmp_path, monke
         _event("Ann Lee", model="human", provider="human"), _event("Ann Lee"),
         _event(None, model="qwen3:8b"), _event(None, model="human", provider="human"),
         _event(None, model="old-model", ts="2026-09-01T00:00:00Z"),
-        _event(None, model="imp", provider="import"),
+        _event(None, model="imp", provider="import"), _event(None, model="gpt-x", provider="openai"),
     ):
         store.append("de", ev)
     since = datetime(2026, 10, 1, tzinfo=timezone.utc)
     assert coauthor_trailers(cfg, since) == [
         "Co-authored-by: Ann Lee <ann.lee@llm-localizator.invalid>",
+        "Co-authored-by: gpt-x <gpt.x@llm-localizator.invalid>",
         "Co-authored-by: qwen3:8b <qwen3.8b@llm-localizator.invalid>",
     ]
     plan = op_open_pr(cfg, OpenPrRequest(), Fake()).data

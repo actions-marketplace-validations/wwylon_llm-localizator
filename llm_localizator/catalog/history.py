@@ -13,7 +13,7 @@ from pathlib import Path
 
 from .state import now_iso, state_key
 from .io import append_text_line, update_text_locked
-from .jsonl import jsonl_lines
+from .jsonl import jsonl_lines, row_may_name
 
 __all__ = ["HistoryEvent", "HistoryStore", "DEFAULT_RETENTION", "make_history_event"]
 
@@ -109,8 +109,8 @@ class HistoryStore:
     def _iter_events(self, locale: str):  # noqa: D401 - kept alias, see iter_events
         return self.iter_events(locale)
 
-    def iter_events(self, locale: str):
-        """Yield ``(state_key, event, raw)`` for each parseable line."""
+    def iter_events(self, locale: str, only: str | None = None):
+        """Yield ``(state_key, event, raw)`` for each parseable line; with ``only``, rows of other keys may be left out."""
         path = self.path_for(locale)
         if not path.exists():
             return
@@ -118,6 +118,8 @@ class HistoryStore:
         try:
             with path.open("r", encoding="utf-8") as fh:
                 for line in fh:
+                    if only is not None and not row_may_name(line, only):
+                        continue
                     parsed = _parse_history_line(line, fields)
                     if parsed is not None:
                         yield parsed
@@ -145,7 +147,7 @@ class HistoryStore:
             return [latest] if latest is not None else []
         sk = state_key(namespace, key)
         out: list[HistoryEvent] = []
-        for got_sk, event, _raw in self.iter_events(locale):
+        for got_sk, event, _raw in self.iter_events(locale, only=sk):
             if got_sk == sk:
                 out.append(event)
         if limit is not None and limit > 0:
@@ -174,19 +176,6 @@ class HistoryStore:
         self._latest_cache.move_to_end(locale)
         while len(self._latest_cache) > self._latest_cache_max:
             self._latest_cache.popitem(last=False)
-        return out
-
-    def latest_by_triggers(
-        self, locale: str, triggers: frozenset[str],
-    ) -> dict[str, HistoryEvent]:
-        """Map ``state_key`` → latest event whose ``trigger`` is in ``triggers``."""
-        out: dict[str, HistoryEvent] = {}
-        if not triggers:
-            return out
-        for sk, event, raw in self._iter_events(locale):
-            if raw.get("trigger") not in triggers:
-                continue
-            out[sk] = event
         return out
 
     def _retain(self, text: str) -> tuple[list[str], int]:

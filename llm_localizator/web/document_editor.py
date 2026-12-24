@@ -140,9 +140,22 @@ def save_collection_section(
     provider: str | None = None,
     edited_by: str | None = None,
     edited_by_name: str | None = None,
+    expected: str | None = None,
 ) -> dict:
-    """Replace one section, rewrite the file, stamp documents state + history."""
+    """Replace one section, rewrite the file, stamp documents state + history.
+
+    ``expected`` is the section text the editor showed (empty when there was none); another text now is a conflict.
+    """
     from ..catalog.mutation_lock import project_mutation_lock
+
+    with project_mutation_lock(st.cfg):  # the file is read, changed and written as one step
+        return _save_section(st, collection, locale, rel, index, text, provider, edited_by, edited_by_name, expected)
+
+
+def _save_section(
+    st, collection: str, locale: str, rel: str, index: int, text: str, provider: str | None,
+    edited_by: str | None, edited_by_name: str | None, expected: str | None,
+) -> dict:
     from ..catalog.provenance import PROVIDERS
 
     if index < 0:
@@ -179,6 +192,13 @@ def save_collection_section(
     except ValueError as exc:
         return {"ok": False, "error": str(exc)}
 
+    if expected is not None:
+        there = split_sections(existing)
+        current = there[index] if index < len(there) else ""
+        if current != expected:
+            return {"ok": False, "conflict": True, "current": current,
+                    "error": "This section changed since you opened it; review the new text and save again."}
+
     src_sections = split_sections(source_text) if source_text else []
     tgt_sections = split_sections(existing) if existing else list(src_sections)
     # Pad target to source length so a new locale can fill section 0 of N.
@@ -201,52 +221,51 @@ def save_collection_section(
     digest = src_hash(src_section) if src_section else src_hash(next_text)
     doc_id = _doc_id_from_path(rel)
 
-    with project_mutation_lock(cfg):
-        path.parent.mkdir(parents=True, exist_ok=True)
-        atomic_write_text(path, joined)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write_text(path, joined)
 
-        # Documents pipeline state (per-locale JSON keyed by doc id → section).
-        coll = get_collection(cfg, collection)
-        if coll.root is not None:
-            state_path = documents_state_path(cfg, coll.root, locale)
-            state = read_json(state_path) if state_path.exists() else {}
-            if not isinstance(state, dict):
-                state = {}
-            doc_state = state.get(doc_id)
-            if not isinstance(doc_state, dict):
-                doc_state = {}
-            doc_state[str(index)] = {
-                "src_sha": digest,
-                "model": stamp_model,
-                "text": next_text,
-                "src": src_section,
-                "status": stamp_status,
-                "provider": channel if channel != "human" else "human",
-            }
-            state[doc_id] = doc_state
-            state_path.parent.mkdir(parents=True, exist_ok=True)
-            atomic_write_text(
-                state_path,
-                json.dumps(state, ensure_ascii=False, indent=2) + "\n",
-            )
+    # Documents pipeline state (per-locale JSON keyed by doc id → section).
+    coll = get_collection(cfg, collection)
+    if coll.root is not None:
+        state_path = documents_state_path(cfg, coll.root, locale)
+        state = read_json(state_path) if state_path.exists() else {}
+        if not isinstance(state, dict):
+            state = {}
+        doc_state = state.get(doc_id)
+        if not isinstance(doc_state, dict):
+            doc_state = {}
+        doc_state[str(index)] = {
+            "src_sha": digest,
+            "model": stamp_model,
+            "text": next_text,
+            "src": src_section,
+            "status": stamp_status,
+            "provider": channel if channel != "human" else "human",
+        }
+        state[doc_id] = doc_state
+        state_path.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write_text(
+            state_path,
+            json.dumps(state, ensure_ascii=False, indent=2) + "\n",
+        )
 
-        history = getattr(st, "history", None)
-        if history is None and hasattr(st, "history_store"):
-            history = st.history_store
-        if history is not None:
-            history.append(locale, make_history_event(
-                namespace=ns,
-                key=key,
-                prev=prev,
-                next_text=next_text,
-                model=stamp_model,
-                status=stamp_status,
-                src_sha=digest,
-                trigger=trigger,
-                provider="human" if channel == "human" else channel,
-                edited_by=edited_by,
-                edited_by_name=edited_by_name,
-            ))
+    history = getattr(st, "history", None)
+    if history is None and hasattr(st, "history_store"):
+        history = st.history_store
+    if history is not None:
+        history.append(locale, make_history_event(
+            namespace=ns,
+            key=key,
+            prev=prev,
+            next_text=next_text,
+            model=stamp_model,
+            status=stamp_status,
+            src_sha=digest,
+            trigger=trigger,
+            provider="human" if channel == "human" else channel,
+            edited_by=edited_by,
+            edited_by_name=edited_by_name,
+        ))
 
     return {
         "ok": True,

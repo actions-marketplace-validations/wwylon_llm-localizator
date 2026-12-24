@@ -11,6 +11,7 @@ from contextvars import ContextVar
 from ..projects import ProjectConfig
 from ..projects.collections import get_collection
 from .command_descriptor import read_only_ops
+from .request_reader import FieldError
 from .types import parse_csv_list, resolve_namespaces
 
 _log = logging.getLogger("llm_localizator.ops.dispatch")
@@ -74,15 +75,11 @@ def _git_scope_from_body(cfg: ProjectConfig, body: dict) -> list[str] | None:
     )
 
 
-def _float_or(value, default: float) -> float:
+def _float_or[D: (float, None)](value, default: D) -> float | D:
     try:
         return float(value) if value not in (None, "") else default
     except (TypeError, ValueError):
         return default
-
-
-class FieldError(ValueError):
-    """A request field with the wrong type. ``dispatch_op`` turns it into an error result (HTTP 400), not a 500."""
 
 
 def _int_or(body: dict, key: str, default: int) -> int:
@@ -98,7 +95,7 @@ def _int_or(body: dict, key: str, default: int) -> int:
         raise FieldError(f"{key} must be a whole number, not {value!r}") from None
 
 
-def _num_or(body: dict, key: str, default: float | None) -> float | None:
+def _num_or[D: (float, None)](body: dict, key: str, default: D) -> float | D:
     """A numeric field: blank means the default, anything else must be a number."""
     value = body.get(key)
     if value in (None, ""):
@@ -221,7 +218,6 @@ def _escaping_path(cfg, command: str, body: dict, role: str | None) -> str:
 
     from ..projects.paths import is_under_root
 
-    exports = export_dir(cfg) if command in _EXPORT_WRITE_COMMANDS else None
     for key in keys:
         raw = body.get(key)
         if not raw:
@@ -232,6 +228,7 @@ def _escaping_path(cfg, command: str, body: dict, role: str | None) -> str:
         if command in _EXPORT_WRITE_COMMANDS:
             # A file the caller names and the op overwrites: inside the repo that could be the config or source,
             # so non-Admins may only write under the engine's exports folder.
+            exports = export_dir(cfg)
             if not is_under_root(path, exports):
                 return f"{raw} (non-Admin exports go under {exports})"
         elif not is_under_root(path, cfg.root):

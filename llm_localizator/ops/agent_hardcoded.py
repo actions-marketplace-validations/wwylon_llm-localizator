@@ -15,6 +15,7 @@ from functools import partial
 from datetime import datetime, timezone
 from pathlib import Path
 
+from ..core.languages import table_fingerprint
 from ..projects import ProjectConfig
 from ..providers._prompt_utils import parse_json_array
 from ..scan import scan_settings, scanner_from_config
@@ -29,7 +30,7 @@ from ..projects.paths import project_path
 __all__ = ["op_agent_hardcoded", "catalogue_gap_audit", "scan_cache_status"]
 
 # Bump when a scanner change should invalidate every stored per-file result.
-_SCAN_VERSION = 77  # bump on any scanner change; history: docs/scanners.md "Scanner versions"
+_SCAN_VERSION = 78  # bump on any scanner change; history: docs/scanners.md "Scanner versions"
 
 _PROMPT = (
     "List user-visible string literals in this source file that are NOT already "
@@ -41,7 +42,11 @@ _PROMPT = (
 
 #: Files that change scan results without being scanned: Go module path (TUI/CLI detection), Apple catalogues and
 #: the Xcode project (routed SwiftUI keys), package.json (brand names) — M2, audit ops cache keys.
-_SIDE_NAMES = frozenset({"go.mod", "package.json", "project.pbxproj", "Info.plist"})
+#: The Python dependency lists say whether a project is a desktop app, where error texts are screen text (step 5: C7).
+_SIDE_NAMES = frozenset({
+    "go.mod", "package.json", "project.pbxproj", "Info.plist",
+    "requirements.txt", "pyproject.toml", "setup.py", "setup.cfg", "Pipfile", "environment.yml",
+})
 _SIDE_SUFFIXES = (".strings", ".xcstrings")
 _SIDE_SKIP = frozenset({".git", "node_modules", "Pods", "build", "DerivedData", ".build", "Carthage", ".venv", "dist"})
 
@@ -116,7 +121,7 @@ def _settings_key(cfg: ProjectConfig, adapter: str, side: str | None = None) -> 
     *side* is a ``_side_files_digest`` the caller already has (M4: one run walked the tree for it twice).
     """
     return hashlib.sha1(json.dumps(
-        [_SCAN_VERSION, *scan_settings(cfg, adapter), side if side is not None else _side_files_digest(Path(cfg.root), _side_roots(cfg))],
+        [_SCAN_VERSION, table_fingerprint(), *scan_settings(cfg, adapter), side if side is not None else _side_files_digest(Path(cfg.root), _side_roots(cfg))],
         default=str,
     ).encode("utf-8")).hexdigest()
 
@@ -141,8 +146,10 @@ def _scan_one(scanner, path: Path, result: ScanResult, store: dict | None, live:
     from ..scan.base import scan_file_hits
 
     suppressed_before = result.suppressed
+    skipped_before = len(result.skipped)
     kept = scan_file_hits(scanner, path, result, scan_fn)   # the same per-file steps as Scanner.scan (M2)
-    if kept is None:
+    crashed = any(": scan error (" in note for note in result.skipped[skipped_before:])
+    if kept is None or crashed:   # a file that broke the scanner is not "no hits": read it again next time
         if store is not None:
             store.pop(name, None)
         return
@@ -237,7 +244,7 @@ def _fingerprint_with_meta(
     side_dig = side if side is not None else _digest_sigs(side_sigs)
     digest = hashlib.sha1()
     digest.update(json.dumps(
-        [_SCAN_VERSION, limit, *scan_settings(cfg, adapter), side_dig],
+        [_SCAN_VERSION, table_fingerprint(), limit, *scan_settings(cfg, adapter), side_dig],
         default=str,
     ).encode("utf-8"))
     tree_sigs: dict[str, str] = {}
@@ -637,7 +644,7 @@ def scan_cache_status(cfg: ProjectConfig, *, max_age: float = 0.0) -> dict:
         return out
     stale = True
     adapter = cfg.scan_adapter
-    if adapter and cfg.scan_src_dirs:
+    if adapter and cfg.scan_src_dirs and cached.get("limit") is None:   # an old cache of a limited run is no answer
         try:
             if _cache_still_fresh(cached, cfg, adapter):
                 stale = False
@@ -811,21 +818,21 @@ def catalogue_gap_audit(cfg: ProjectConfig) -> tuple[list[dict], list[str]]:
         cat = catalog_for(cfg)
         namespaces = cat.namespaces()
         targets = list(cfg.targets)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         return [], [f"Could not audit catalogue: {exc}"]
     if not targets:
         return [], []
     for ns in namespaces:
         try:
             src = cat.load(cfg.source_locale, ns or None)
-        except Exception:
+        except Exception:  # noqa: BLE001
             continue
         if not src:
             continue
         for locale in targets:
             try:
                 tgt = cat.load(locale, ns or None)
-            except Exception:
+            except Exception:  # noqa: BLE001
                 tgt = {}
             missing = [k for k in src if k not in tgt or not (tgt.get(k) or "").strip()]
             if not missing:
@@ -924,17 +931,12 @@ def op_agent_hardcoded(
 ) -> OpResult:
     adapter = req.adapter or cfg.scan_adapter
     if not adapter:
-        return OpResult(
-            ok=False, exit_code=64, command="agent-hardcoded",
-            summary="no scan adapter configured",
-            lines=["Set [scan] adapter or pass adapter."],
+        return OpResult.fail(
+            "agent-hardcoded", "no scan adapter configured",
+            exit_code=64, lines=["Set [scan] adapter or pass adapter."],
         )
     if not cfg.scan_src_dirs:
-        return OpResult(
-            ok=False, exit_code=64, command="agent-hardcoded",
-            summary="no [scan] src_dirs configured",
-            lines=[],
-        )
+        return OpResult.fail("agent-hardcoded", "no [scan] src_dirs configured", exit_code=64, lines=[])
 
     if req.llm and req.submit and not req.dry_run and provider is None:
         from ..projects.taskqueue import tq_available, submit
@@ -945,6 +947,8 @@ def op_agent_hardcoded(
                 overrides["--adapter"] = req.adapter
             if req.limit is not None:
                 overrides["--limit"] = str(req.limit)
+            if req.paths:
+                overrides["--paths"] = "\n".join(req.paths)   # one line per file; the blueprint splits them
             outcome = submit(cfg, "agent-hardcoded", overrides)
             return OpResult(
                 ok=outcome.exit_code == 0,
@@ -958,9 +962,7 @@ def op_agent_hardcoded(
     try:
         scanner = scanner_from_config(cfg, adapter)
     except ValueError as exc:
-        return OpResult(
-            ok=False, exit_code=64, command="agent-hardcoded", summary=str(exc),
-        )
+        return OpResult.fail("agent-hardcoded", str(exc), exit_code=64)
 
     cache_key = None
     cached_at = None
@@ -970,12 +972,13 @@ def op_agent_hardcoded(
     files: list[Path] = []
     cache_meta: dict | None = None
     only = frozenset(req.paths) if req.paths else None
+    limit = req.limit if req.limit is not None and req.limit >= 0 else None
     # Path-scoped runs always rescan those files; a full fingerprint hit would hide them.
     if not req.llm and only is None:
         side_sigs = _collect_side_sigs(Path(cfg.root), _side_roots(cfg))
         side = _digest_sigs(side_sigs)
         cache_key, cache_meta = _fingerprint_with_meta(
-            cfg, scanner, adapter, req.limit, side, side_sigs=side_sigs,
+            cfg, scanner, adapter, limit, side, side_sigs=side_sigs,
         )
         stored = None if req.refresh else _load_cache(cfg)
         settings = _settings_key(cfg, adapter, side)
@@ -990,24 +993,26 @@ def op_agent_hardcoded(
             cached_at = stored.get("ts")
             # Refresh incremental meta even on a full cache hit so status can skip walks.
             _save_cache(
-                cfg, cache_key, result, req.limit, settings=settings,
+                cfg, cache_key, result, limit, settings=settings,
                 file_store=stored.get("files") if isinstance(stored.get("files"), dict) else file_store,
                 meta=cache_meta,
             )
     elif not req.llm and only is not None:
         # Reuse per-file hit cache when present, but never take a full-tree fingerprint hit.
         stored = None if req.refresh else _load_cache(cfg)
-        if stored and isinstance(stored.get("files"), dict):
+        # Only while the settings are the ones it was made with (step 5: C7).
+        if stored and isinstance(stored.get("files"), dict) and stored.get("settings") == _settings_key(cfg, adapter):
             file_store = dict(stored["files"])
-            settings = str(stored.get("settings") or "")
-            cache_key = str(stored.get("key") or "") or None
     if result is None:
         result, files = _scan_files(
-            scanner, req.limit, file_store if (cache_key or only) else None, only=only,
+            scanner, limit, file_store if (cache_key or only) else None, only=only,
         )
-        if cache_key is not None and only is None:
+        # A limited run saw some files only: it reads the stored scan but never replaces it (step 5: O10).
+        if cache_key is not None and only is None and limit is None:
+            if any(": scan error (" in note for note in result.skipped):
+                cache_key = f"incomplete:{cache_key}"   # the next run reads the files that broke the scanner again
             _save_cache(
-                cfg, cache_key, result, req.limit, settings=settings, file_store=file_store,
+                cfg, cache_key, result, None, settings=settings, file_store=file_store,
                 meta=cache_meta,
             )
     if req.dry_run and req.llm:
@@ -1027,13 +1032,13 @@ def op_agent_hardcoded(
         for _ns in _cat.namespaces():
             try:
                 _src = _cat.load(cfg.source_locale, _ns or None)
-            except Exception:
+            except Exception:  # noqa: BLE001
                 continue
             for _key, _text in (_src or {}).items():
                 if _text and str(_text).strip():
                     _prefix = f"{_ns}." if _ns else ""
                     _reverse[str(_text).strip()] = f"{_prefix}{_key}"
-    except Exception:
+    except Exception:  # noqa: BLE001
         pass
 
     _CONF_ORDER: dict[str, int] = {"high": 0, "medium": 1, "low": 2}

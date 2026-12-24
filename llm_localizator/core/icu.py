@@ -25,10 +25,13 @@ from __future__ import annotations
 
 import re
 from functools import lru_cache
+from typing import NamedTuple
 
 __all__ = [
     "top_level_brace_spans",
     "bare_placeholder_spans",
+    "brace_error",
+    "quoted_placeholders",
     "is_bare_placeholder_span",
     "split_top_level_segments",
     "needs_icu_decomposition",
@@ -63,11 +66,20 @@ EXPLICIT_VALUE_EQUIVALENTS: dict[str, str] = {"=0": "zero", "=1": "one"}
 
 
 def top_level_brace_spans(s: str) -> list[str]:
-    """Return each top-level ``{...}`` substring (braces included), honouring nesting."""
+    """Return each top-level ``{...}`` substring (braces included), honouring nesting.
+
+    An apostrophe before a brace quotes it in ICU. That is honoured only where the braces do not pair up otherwise
+    (``Use '{' to open``): in ``'{name}'`` the placeholder must survive translation, whatever the library prints.
+    """
     spans: list[str] = []
+    if "{" not in s:
+        return spans
     depth = 0
     start: int | None = None
+    quoted = _quoted_positions(s) if "'" in s and _unpaired(s) else frozenset()
     for i, ch in enumerate(s):
+        if i in quoted:
+            continue
         if ch == "{":
             if depth == 0:
                 start = i
@@ -78,6 +90,101 @@ def top_level_brace_spans(s: str) -> list[str]:
                 spans.append(s[start : i + 1])
                 start = None
     return spans
+
+
+def brace_end(text: str, open_at: int) -> int:
+    """Index of the ``}`` that closes the ``{`` at *open_at*, or -1."""
+    depth = 0
+    for i in range(open_at, len(text)):
+        if text[i] == "{":
+            depth += 1
+        elif text[i] == "}":
+            depth -= 1
+            if depth == 0:
+                return i
+    return -1
+
+
+class Branch(NamedTuple):
+    """One ``selector {text}`` of a plural or select message; ``text[start:end]`` is what stands between the braces."""
+    selector: str
+    start: int
+    end: int
+
+
+_SELECTOR_RE = re.compile(r"\s*(=\d+|[\w-]+)\s*\{")
+
+
+def read_branches(text: str, at: int = 0) -> tuple[list[Branch], int]:
+    """The branches from *at* on, and the index where reading stopped: the only parser of ``one {a} other {b}``.
+
+    Reading stops at the first thing that is not a complete branch: the end, a stray character or an unclosed
+    brace. Whether that is an error is the caller's choice.
+    """
+    branches: list[Branch] = []
+    while m := _SELECTOR_RE.match(text, at):
+        end = brace_end(text, m.end() - 1)
+        if end < 0:
+            break
+        branches.append(Branch(m.group(1), m.end(), end))
+        at = end + 1
+    return branches, at
+
+
+def brace_error(s: str) -> str | None:
+    """Why the braces do not pair up, or None. Braces quoted with an apostrophe may stand alone."""
+    error = _unpaired(s)
+    return _unpaired(s, _quoted_positions(s)) if error and "'" in s else error
+
+
+def _unpaired(s: str, skip: frozenset[int] = frozenset()) -> str | None:
+    depth = 0
+    for i, ch in enumerate(s):
+        if i in skip:
+            continue
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth < 0:
+                return "unbalanced '}'"
+    return "unclosed '{'" if depth else None
+
+
+def _quoted_positions(s: str) -> frozenset[int]:
+    """Indexes of the characters ICU prints literally: from an apostrophe right before a brace to the next single
+    apostrophe, or to the end of the text. ``''`` is one apostrophe and quotes nothing."""
+    out: set[int] = set()
+    i, n = 0, len(s)
+    while i < n:
+        if s[i] != "'":
+            i += 1
+            continue
+        if s.startswith("''", i):
+            i += 2
+            continue
+        if i + 1 < n and s[i + 1] in "{}":
+            i += 1
+            while i < n:
+                if s[i] == "'":
+                    if not s.startswith("''", i):
+                        break
+                    i += 1
+                out.add(i)
+                i += 1
+        i += 1
+    return frozenset(out)
+
+
+def quoted_placeholders(s: str) -> set[str]:
+    """Names of the placeholders an ICU library prints as they stand because of an apostrophe: ``d'{name}``."""
+    if "'{" not in s:
+        return set()
+    quoted = _quoted_positions(s)
+    return {
+        (_typed_arg_name(span[1:-1]) or span[1:-1].strip())
+        for start, _end, span in bare_placeholder_spans(s) if start in quoted
+    }
 
 
 def _typed_arg_name(inner: str) -> str | None:

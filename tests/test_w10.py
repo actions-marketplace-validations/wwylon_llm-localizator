@@ -459,6 +459,7 @@ def _git(root: Path, *args: str) -> None:
     )
 
 
+@pytest.mark.slow
 def test_branch_source_diff_reads_git_without_checkout(tmp_path) -> None:
     import json
 

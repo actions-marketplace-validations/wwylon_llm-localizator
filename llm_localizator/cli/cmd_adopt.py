@@ -8,6 +8,7 @@ import json
 from ..ops.adopt import op_adopt
 from ..ops.types import AdoptRequest
 from ..projects import resolve
+from .output import print_result
 
 __all__ = ["run"]
 
@@ -30,8 +31,5 @@ def run(args: argparse.Namespace) -> int:
     if getattr(args, "fmt", "text") == "json":
         print(json.dumps(result.data, indent=2))
     else:
-        if result.summary:
-            print(result.summary)
-        for line in result.lines:
-            print(line)
+        return print_result(result)
     return result.exit_code

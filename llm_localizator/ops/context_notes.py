@@ -95,8 +95,7 @@ def op_context_note(cfg: ProjectConfig, *, key: str, note: str | None = None,
             ns, bare = candidate, key[len(candidate) + 1:]
             break
     if bare not in catalog.load(cfg.source_locale, ns):
-        return OpResult(ok=False, exit_code=2, command="context-note",
-                        summary=f"key {key!r} is not in the source catalogue")
+        return OpResult.fail("context-note", f"key {key!r} is not in the source catalogue", exit_code=2)
     path = _file_for(cfg, ns)
     data = _read(path)
     entry = data.get(bare)

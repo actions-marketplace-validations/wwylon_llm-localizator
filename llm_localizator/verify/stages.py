@@ -123,7 +123,7 @@ def s1_lifecycle(ctx: Ctx) -> StageResult:
         for n in (1, 2):
             if resolve_project(f"dummy{n}").parent.name != f"dummy{n}":
                 res.worsen(FAIL, "registry resolved a wrong root")
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         res.worsen(FAIL, f"registry resolve failed: {exc}")
     return res
 
@@ -157,7 +157,7 @@ def s2_catalogues(ctx: Ctx) -> StageResult:
             if path.read_bytes() != before:
                 diffs.append(path.relative_to(ctx.ws).as_posix())
                 path.write_bytes(before)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             broken.append(f"{ns or '(root)'}: {type(exc).__name__}")
     res.metrics["source_keys"] = keys
     if broken:

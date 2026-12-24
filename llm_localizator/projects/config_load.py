@@ -6,12 +6,12 @@ Public entry point remains ``projects.config.load_config``.
 
 from __future__ import annotations
 
-import math
 import re
 import tomllib
 import warnings
 from pathlib import Path
 
+from .config_schema import check_types, read_float, read_int, reject_unknown
 from .config import (
     ConfigError,
     LocaleRole,
@@ -21,7 +21,6 @@ from .config import (
     ProviderConfig,
     STYLE_PRESETS,
     _named_from_provider,
-    _register_wording,
 )
 from .qa_config import parse_qa
 from .config_load_validate import (  # noqa: F401 - re-exported
@@ -82,7 +81,7 @@ def _sidecar_path(data_base: Path, value: object, default_leaf: str | None = Non
 
 def _qa_locales(web: dict, path: Path) -> list[str]:
     """ADR-110: opt-in QA marker locales for the review UI picker / URL prefix."""
-    from ..web.ui_locale_path import KNOWN_QA_LOCALES
+    from ..core.locale_ui import KNOWN_QA_LOCALES
 
     raw = web.get("qa_locales", [])
     if raw in (None, ""):
@@ -133,7 +132,7 @@ def _parse_git_host(raw: object, path: Path) -> dict:
         return base
     if not isinstance(raw, dict):
         raise ConfigError(f"{path}: [git_host] must be a table")
-    _reject_unknown("git_host", raw, {"enabled", "kind", "remote", "base", "branch_prefix"}, path)
+    reject_unknown("git_host", raw, {"enabled", "kind", "remote", "base", "branch_prefix"}, path)
     out = dict(base)
     out["enabled"] = _bool("enabled", raw.get("enabled"), False, path, "git_host")
     for name in ("kind", "remote", "base", "branch_prefix"):
@@ -153,7 +152,7 @@ def _parse_org(raw: object, path: Path) -> dict:
         return {"use": False, "contribute": False}
     if not isinstance(raw, dict):
         raise ConfigError(f"{path}: [org] must be a table")
-    _reject_unknown("org", raw, {"use", "contribute"}, path)
+    reject_unknown("org", raw, {"use", "contribute"}, path)
     use = _bool("use", raw.get("use"), False, path, "org")
     contribute = _bool("contribute", raw.get("contribute"), False, path, "org")
     if contribute and not use:
@@ -206,16 +205,6 @@ def _require_locale_prompt_families(raw: dict, path: Path) -> dict[str, str]:
     return out
 
 
-def _reject_unknown(section: str, values: object, known: set[str], path: Path) -> None:
-    if not isinstance(values, dict):
-        raise ConfigError(f"{path}: [{section}] must be a table")
-    unknown = set(values) - known
-    if unknown:
-        raise ConfigError(
-            f"{path}: unknown [{section}] field(s): {', '.join(sorted(unknown))}"
-        )
-
-
 def _string_list(label: str, raw: object, path: Path, section: str = "locales") -> list[str]:
     """Arrays of strings. A bare string is an error, not a list of its characters (``t_functions = "tr"``)."""
     if raw is None:
@@ -241,32 +230,6 @@ def _bool(label: str, raw: object, default: bool, path: Path, section: str) -> b
     return raw
 
 
-def _number(label: str, raw: object, path: Path, section: str) -> float:
-    """A finite TOML number; a quoted number is accepted, as before."""
-    try:
-        if isinstance(raw, bool) or not isinstance(raw, (int, float, str)):
-            raise ValueError
-        value = float(raw)
-        if not math.isfinite(value):
-            raise ValueError
-    except ValueError:
-        raise ConfigError(f"{path}: [{section}] {label} must be a number, not {raw!r}") from None
-    return value
-
-
-def _float(label: str, raw: object, default: float, path: Path, section: str) -> float:
-    return default if raw is None else _number(label, raw, path, section)
-
-
-def _int(label: str, raw: object, default: int, path: Path, section: str) -> int:
-    if raw is None:
-        return default
-    value = _number(label, raw, path, section)
-    if value != int(value):
-        raise ConfigError(f"{path}: [{section}] {label} must be a whole number, not {raw!r}")
-    return int(value)
-
-
 def _string_models(raw: object, path: Path) -> dict[str, str]:
     """``[locales.models]`` values must be strings. The error names the key."""
     if not raw:
@@ -290,7 +253,7 @@ def _parse_text_models(raw: object, path: Path) -> tuple[dict[str, str], dict[st
     collection name (``legal``, ``help``) to a model. Both override ``[locales.models]`` for that text."""
     if not isinstance(raw, dict):
         raise ConfigError(f"{path}: [text_models] must be a table")
-    _reject_unknown("text_models", raw, {"namespaces", "collections"}, path)
+    reject_unknown("text_models", raw, {"namespaces", "collections"}, path)
     out: list[dict[str, str]] = []
     for part in ("namespaces", "collections"):
         table = raw.get(part, {})
@@ -309,14 +272,14 @@ def _parse_text_types(raw: object, path: Path) -> tuple[dict[str, str], dict[str
 
     if not isinstance(raw, dict):
         raise ConfigError(f"{path}: [text_types] must be a table")
-    _reject_unknown("text_types", raw, {"namespaces", "collections"}, path)
+    reject_unknown("text_types", raw, {"namespaces", "collections"}, path)
     out: list[dict[str, str]] = []
     for part in ("namespaces", "collections"):
         table = raw.get(part, {})
         if not isinstance(table, dict):
             raise ConfigError(f"{path}: [text_types.{part}] must be a table")
         for key, value in table.items():
-            if value not in TEXT_TYPES:
+            if not isinstance(value, str) or value not in TEXT_TYPES:
                 raise ConfigError(f"{path}: [text_types.{part}] {key!r} must be one of {', '.join(TEXT_TYPES)}")
         out.append({str(k): str(v) for k, v in table.items()})
     return out[0], out[1]
@@ -383,7 +346,7 @@ def _parse_exclude(table: object, path: Path) -> tuple[tuple[str, ...], tuple[re
     """``[exclude]``: ``keys`` globs and ``source_regex`` patterns (ADR-71)."""
     if not isinstance(table, dict):
         raise ConfigError(f"{path}: [exclude] must be a table")
-    _reject_unknown("exclude", table, {"keys", "source_regex"}, path)
+    reject_unknown("exclude", table, {"keys", "source_regex"}, path)
     out: dict[str, list[str]] = {}
     for name in ("keys", "source_regex"):
         raw = table.get(name, [])
@@ -409,7 +372,7 @@ def _parse_validate(table: object, path: Path) -> dict[str, str]:
     """``[validate.severity]``: per-check severity override (ADR-72)."""
     if not isinstance(table, dict):
         raise ConfigError(f"{path}: [validate] must be a table")
-    _reject_unknown("validate", table, {"severity"}, path)
+    reject_unknown("validate", table, {"severity"}, path)
     sev = table.get("severity", {})
     if not isinstance(sev, dict):
         raise ConfigError(f"{path}: [validate.severity] must be a table")
@@ -436,7 +399,7 @@ def _parse_voice(voice: dict, prompt: dict, path: Path) -> dict[str, str]:
     """
     if not isinstance(voice, dict):
         raise ConfigError(f"{path}: [voice] must be a table")
-    _reject_unknown("voice", voice, {"description", "audience", "tone"}, path)
+    reject_unknown("voice", voice, {"description", "audience", "tone"}, path)
     limits = {"description": 2000, "audience": 300}
     out: dict[str, str] = {}
     for name, limit in limits.items():
@@ -467,7 +430,7 @@ def _parse_model_prompts(raw: object, path: Path) -> dict[str, tuple[str, bool]]
     for model, table in raw.items():
         if not isinstance(table, dict):
             raise ConfigError(f"{path}: [prompt.models.{model!r}] must be a table")
-        _reject_unknown(f"prompt.models.{model}", table, {"text", "localize"}, path)
+        reject_unknown(f"prompt.models.{model}", table, {"text", "localize"}, path)
         text = _bounded_text(f"[prompt.models.{model!r}] text", table.get("text", ""), 1000, path)
         localize = table.get("localize", False)
         if not isinstance(localize, bool):
@@ -504,13 +467,7 @@ def _parse_providers(raw: dict, provider_raw: dict, path: Path):
     providers_raw = raw.get("providers", {})
     named_providers: dict[str, NamedProvider] = {}
     if providers_raw:
-        if not isinstance(providers_raw, dict):
-            raise ConfigError(f"{path}: [providers] must be a table")
-        _PROVIDER_FIELDS = set(ProviderConfig.__dataclass_fields__) | {"name"}
         for pid, table in providers_raw.items():
-            if not isinstance(table, dict):
-                raise ConfigError(f"{path}: [providers.{pid}] must be a table")
-            _reject_unknown(f"providers.{pid}", table, _PROVIDER_FIELDS, path)
             merged = ProviderConfig()
             for key in ProviderConfig.__dataclass_fields__:
                 if key in provider_raw and key != "options":
@@ -550,7 +507,7 @@ def _parse_roles(locales: dict, path: Path) -> dict[str, LocaleRole]:
     for loc, role_table in dict(roles_raw or {}).items():
         if not isinstance(role_table, dict):
             raise ConfigError(f"{path}: [locales.roles.{loc}] must be a table")
-        _reject_unknown(
+        reject_unknown(
             f"locales.roles.{loc}",
             role_table,
             {"primary", "secondary", "judge", "prefer_secondary"},
@@ -568,30 +525,12 @@ def _parse_roles(locales: dict, path: Path) -> dict[str, LocaleRole]:
     return parsed_roles
 
 
-#: Known keys per top-level section; anything else is a config error (M3: data, not a wall of calls).
-_KNOWN_KEYS: dict[str, frozenset[str]] = {
-    "project": frozenset({"data_home", "display_name", "name", "source_locale"}),
-    "catalog": frozenset({"allow_lossy_writes", "format", "namespaces", "path", "skip_keys", "skip_namespaces", "source_branch", "standard"}),
-    "locales": frozenset({"asap", "fallbacks", "frozen", "length_sensitive", "models", "pivots", "prompt_family", "providers", "roles", "targets"}),
-    "prompt": frozenset({"audience", "catalogue_semantic", "context_dir", "description", "domain", "examples_file", "family", "glossary", "glossary_conflict", "glossary_domains", "glossary_shared", "localize", "models", "register", "style_preset", "style_presets", "styles", "tm_dir", "tm_semantic", "tm_shared", "tm_write", "ui_context"}),
-    "state": frozenset({"dir", "flags", "history", "scores"}),
-    "scan": frozenset({"adapter", "content_globs", "directive_aliases", "exclude", "out_dir", "routing_note", "server_dirs", "src_dirs", "surfaces", "t_functions", "unskip", "unused_allow"}),
-    "documents": frozenset({"dir", "model", "state_dir"}),
-    "quality": frozenset({"band_approve", "band_flag", "band_retranslate", "bt_batch_size", "bt_cloud_batch_size", "bt_workers", "catalogue_semantic", "defer_scoring", "high_risk_patterns", "improve_limit", "improve_model", "improve_multi_sample", "improve_reject_cooldown_hours", "improve_skip_rejected", "judge_model", "judge_risky", "length_sensitive", "multi_sample", "score_model", "score_provider", "threshold", "thresholds", "tiers", "tm_semantic", "vision_model", "write_floor"}),
-    "budget": frozenset({"cloud_batch", "mode", "monthly_usd", "output_expansion", "rates", "run_usd", "thinking_tokens"}),
-    "gather": frozenset({"auto_stub"}),
-    "translate": frozenset({"approach", "batch_size", "cloud_batch_size", "enabled", "history_compact_every", "max_consecutive_rejects", "min_keys", "short_batch", "soft_retry"}),
-}
-
-
 def _parse_policy_sections(raw: dict, web: dict, path: Path) -> dict:
     """``[tasks]``, ``[delivery]``, ``[ownership]``, ``[review]``, ``[apply]``, ``[source_policy]``, ``[places]``,
     ``[permissions]``, ``[privacy]``, ``[notify]`` (and the ``[web]`` key check) as ProjectConfig keyword arguments."""
     privacy = raw.get("privacy", {})
     tasks_cfg = raw.get("tasks", {})
-    _reject_unknown("tasks", tasks_cfg, {"contribute_in_tasks_only"}, path)
     delivery = raw.get("delivery", {})
-    _reject_unknown("delivery", delivery, {"require"}, path)
     delivery_require = str(delivery.get("require", "none")).strip().lower()
     if delivery_require not in ("none", "verified", "reviewed"):
         raise ConfigError(f"{path}: [delivery] require must be none, verified or reviewed")
@@ -600,19 +539,14 @@ def _parse_policy_sections(raw: dict, web: dict, path: Path) -> dict:
     if not isinstance(ownership, dict) or not all(isinstance(v, str) for v in ownership.values()):
         raise ConfigError(f"{path}: [ownership] must be a table of pattern = \"assignee\"")
     review_cfg = raw.get("review", {})
-    _reject_unknown(
-        "review", review_cfg, {"escalate_after_days", "sample_percent", "require_approval_for"}, path,
-    )
-    sample_percent = _int("sample_percent", review_cfg.get("sample_percent"), 100, path, "review")
+    sample_percent = read_int("sample_percent", review_cfg.get("sample_percent"), 100, path, "review")
     if not 0 <= sample_percent <= 100:
         raise ConfigError(f"{path}: [review] sample_percent must be between 0 and 100")
     apply_cfg = raw.get("apply", {})
-    _reject_unknown("apply", apply_cfg, {"mode"}, path)
     apply_mode = str(apply_cfg.get("mode", "manual")).strip().lower()
     if apply_mode not in ("manual", "request", "auto"):
         raise ConfigError(f"{path}: [apply] mode must be manual, request or auto, got {apply_mode!r}")
     policy = raw.get("source_policy", {})
-    _reject_unknown("source_policy", policy, {"source_edits", "decisions_in", "target_branch"}, path)
     source_edits = str(policy.get("source_edits", "patch")).strip().lower()
     if source_edits not in ("never", "patch", "agent-branch"):
         raise ConfigError(f"{path}: [source_policy] source_edits must be never, patch or agent-branch")
@@ -620,14 +554,6 @@ def _parse_policy_sections(raw: dict, web: dict, path: Path) -> dict:
     if decisions_in not in ("state", "code"):
         raise ConfigError(f"{path}: [source_policy] decisions_in must be state or code")
     places, places_default = _parse_places(raw.get("places", {}), path)
-    if web:
-        _reject_unknown(
-            "web", web, {"overlay_edit", "docs_url", "profile", "qa_locales", "runtime_path", "accounts", "refresh_command"}, path,
-        )
-    if privacy:
-        _reject_unknown("privacy", privacy, {"allow_cloud", "local_only"}, path)
-    if notify:
-        _reject_unknown("notify", notify, {"webhook", "format"}, path)
     permission_matrix = _parse_permissions(raw.get("permissions", {}), path)
     notify_webhook = str(notify.get("webhook", "") or "").strip()
     if notify_webhook:
@@ -646,7 +572,7 @@ def _parse_policy_sections(raw: dict, web: dict, path: Path) -> dict:
         "notify_webhook": notify_webhook,
         "notify_format": notify_format,
         "ownership": {str(k): str(v) for k, v in ownership.items()},
-        "review_escalate_after_days": max(0, _int("escalate_after_days", review_cfg.get("escalate_after_days"), 0, path, "review")),
+        "review_escalate_after_days": max(0, read_int("escalate_after_days", review_cfg.get("escalate_after_days"), 0, path, "review")),
         "review_sample_percent": sample_percent,
         "review_require_approval_for": _approval_statuses(path, review_cfg),
         "apply_mode": apply_mode,
@@ -663,6 +589,8 @@ def _parse_policy_sections(raw: dict, web: dict, path: Path) -> dict:
 
 
 def _parse_places(places_raw: dict, path: Path) -> tuple[dict[str, str], str]:
+    if not isinstance(places_raw, dict):
+        raise ConfigError(f"{path}: [places] must be a table")
     places: dict[str, str] = {}
     places_default = "auto"
     for pk, pv in places_raw.items():
@@ -671,7 +599,7 @@ def _parse_places(places_raw: dict, path: Path) -> tuple[dict[str, str], str]:
             continue
         if not isinstance(pv, dict):
             raise ConfigError(f"{path}: [places.{pk}] must be a table with policy = ...")
-        _reject_unknown(f"places.{pk}", pv, {"policy"}, path)
+        reject_unknown(f"places.{pk}", pv, {"policy"}, path)
         places[str(pk)] = str(pv.get("policy", "")).strip().lower()
     for pol in [places_default, *places.values()]:
         if pol not in PLACE_POLICIES:
@@ -750,7 +678,7 @@ def _scan_surfaces(raw: object, path: Path) -> dict[str, dict]:
     for name, row in raw.items():
         if not isinstance(row, dict):
             raise ConfigError(f"{path}: [scan.surfaces.{name}] must be a table")
-        _reject_unknown(f"scan.surfaces.{name}", row, {"paths", "mode"}, path)
+        reject_unknown(f"scan.surfaces.{name}", row, {"paths", "mode"}, path)
         mode = str(row.get("mode", "fix"))
         if mode not in _SURFACE_MODES:
             raise ConfigError(
@@ -765,13 +693,13 @@ def _scan_surfaces(raw: object, path: Path) -> dict[str, dict]:
 def _quality_translate_kwargs(quality: dict, translate: dict, path: Path) -> dict:
     """``[quality]`` and ``[translate]`` as ProjectConfig keyword arguments."""
     return {
-        "quality_threshold": _float("threshold", quality.get("threshold"), 0.55, path, "quality"),
+        "quality_threshold": read_float("threshold", quality.get("threshold"), 0.55, path, "quality"),
         "quality_thresholds": _locale_thresholds(quality.get("thresholds"), path),
         "quality_tiers": _content_tiers(quality.get("tiers"), path),
-        "band_approve": _float("band_approve", quality.get("band_approve"), 0.95, path, "quality"),
-        "band_flag": _float("band_flag", quality.get("band_flag"), 0.90, path, "quality"),
-        "band_retranslate": _float("band_retranslate", quality.get("band_retranslate"), 0.80, path, "quality"),
-        "write_floor": (_float("write_floor", quality["write_floor"], 0.0, path, "quality") if quality.get("write_floor") is not None else None),
+        "band_approve": read_float("band_approve", quality.get("band_approve"), 0.95, path, "quality"),
+        "band_flag": read_float("band_flag", quality.get("band_flag"), 0.90, path, "quality"),
+        "band_retranslate": read_float("band_retranslate", quality.get("band_retranslate"), 0.80, path, "quality"),
+        "write_floor": (read_float("write_floor", quality["write_floor"], 0.0, path, "quality") if quality.get("write_floor") is not None else None),
         "judge_risky": _bool("judge_risky", quality.get("judge_risky"), True, path, "quality"),
         "improve_model": quality.get("improve_model"),
         "score_model": quality.get("score_model"),
@@ -780,25 +708,25 @@ def _quality_translate_kwargs(quality: dict, translate: dict, path: Path) -> dic
         "defer_scoring": (
             _bool("defer_scoring", quality["defer_scoring"], False, path, "quality") if quality.get("defer_scoring") is not None else None
         ),
-        "bt_batch_size": max(1, _int("bt_batch_size", quality.get("bt_batch_size"), 5, path, "quality")),
-        "bt_cloud_batch_size": max(0, _int("bt_cloud_batch_size", quality.get("bt_cloud_batch_size"), 0, path, "quality")),
-        "bt_workers": max(1, _int("bt_workers", quality.get("bt_workers"), 4, path, "quality")),
+        "bt_batch_size": max(1, read_int("bt_batch_size", quality.get("bt_batch_size"), 5, path, "quality")),
+        "bt_cloud_batch_size": max(0, read_int("bt_cloud_batch_size", quality.get("bt_cloud_batch_size"), 0, path, "quality")),
+        "bt_workers": max(1, read_int("bt_workers", quality.get("bt_workers"), 4, path, "quality")),
         "vision_model": quality.get("vision_model"),
-        "improve_limit": _int("improve_limit", quality.get("improve_limit"), 50, path, "quality"),
+        "improve_limit": read_int("improve_limit", quality.get("improve_limit"), 50, path, "quality"),
         "improve_skip_rejected": _bool("improve_skip_rejected", quality.get("improve_skip_rejected"), True, path, "quality"),
-        "improve_reject_cooldown_hours": max(0, _int("improve_reject_cooldown_hours", quality.get("improve_reject_cooldown_hours"), 168, path, "quality")),
-        "translate_batch_size": _int("batch_size", translate.get("batch_size"), 10, path, "translate"),
-        "translate_cloud_batch_size": max(1, _int("cloud_batch_size", translate.get("cloud_batch_size"), 50, path, "translate")),
+        "improve_reject_cooldown_hours": max(0, read_int("improve_reject_cooldown_hours", quality.get("improve_reject_cooldown_hours"), 168, path, "quality")),
+        "translate_batch_size": read_int("batch_size", translate.get("batch_size"), 10, path, "translate"),
+        "translate_cloud_batch_size": max(1, read_int("cloud_batch_size", translate.get("cloud_batch_size"), 50, path, "translate")),
         "translate_short_batch": _bool("short_batch", translate.get("short_batch"), False, path, "translate"),
-        "history_compact_every": max(1, _int("history_compact_every", translate.get("history_compact_every"), 10, path, "translate")),
+        "history_compact_every": max(1, read_int("history_compact_every", translate.get("history_compact_every"), 10, path, "translate")),
         "translate_enabled": _bool("enabled", translate.get("enabled"), True, path, "translate"),
-        "translate_min_keys": max(0, _int("min_keys", translate.get("min_keys"), 50, path, "translate")),
+        "translate_min_keys": max(0, read_int("min_keys", translate.get("min_keys"), 50, path, "translate")),
         "translate_soft_retry": _bool("soft_retry", translate.get("soft_retry"), True, path, "translate"),
         "translate_approach": _approach(translate, path),
-        "translate_max_consecutive_rejects": max(0, _int("max_consecutive_rejects", translate.get("max_consecutive_rejects"), 10, path, "translate")),
-        "multi_sample": max(1, _int("multi_sample", quality.get("multi_sample"), 1, path, "quality")),
+        "translate_max_consecutive_rejects": max(0, read_int("max_consecutive_rejects", translate.get("max_consecutive_rejects"), 10, path, "translate")),
+        "multi_sample": max(1, read_int("multi_sample", quality.get("multi_sample"), 1, path, "quality")),
         "improve_multi_sample": (
-            max(1, _int("improve_multi_sample", quality["improve_multi_sample"], 1, path, "quality"))
+            max(1, read_int("improve_multi_sample", quality["improve_multi_sample"], 1, path, "quality"))
             if quality.get("improve_multi_sample") is not None else None
         ),
     }
@@ -817,6 +745,7 @@ def load_config(path: str | Path, *, engine_override: str | None = None) -> Proj
     except tomllib.TOMLDecodeError as exc:
         raise ConfigError(f"{path} is not valid TOML: {exc}") from exc
 
+    check_types(raw, path)
     raw, engine_id, overridden = _apply_engine(raw, path, engine_override)
     root = path.parent
     project = raw.get("project", {})
@@ -855,16 +784,10 @@ def load_config(path: str | Path, *, engine_override: str | None = None) -> Proj
             f"{path}: unknown top-level section(s): {', '.join(sorted(unknown_sections))}"
         )
 
-    for section, known in _KNOWN_KEYS.items():
-        _reject_unknown(section, raw.get(section, {}), set(known), path)
     rate_rows, budget_mode, output_expansion, thinking_tokens = _parse_budget(budget, path)
-    if visual:
-        _reject_unknown("visual", visual, {"findings_path"}, path)
     web = raw.get("web", {})
     policy_kwargs = _parse_policy_sections(raw, web, path)
     workflows = _parse_workflows(raw, path)
-
-    _reject_unknown("provider", provider_raw, set(ProviderConfig.__dataclass_fields__), path)
 
     named_providers, synced_provider = _parse_providers(raw, provider_raw, path)
 
@@ -996,8 +919,8 @@ def load_config(path: str | Path, *, engine_override: str | None = None) -> Proj
         length_sensitive=_string_list(
             "length_sensitive", locales.get("length_sensitive", quality.get("length_sensitive", ["de"])), path,
         ),
-        budget_monthly_usd=_float("monthly_usd", budget.get("monthly_usd"), 0.0, path, "budget"),
-        budget_run_usd=max(0.0, _float("run_usd", budget.get("run_usd"), 0.0, path, "budget")),
+        budget_monthly_usd=read_float("monthly_usd", budget.get("monthly_usd"), 0.0, path, "budget"),
+        budget_run_usd=max(0.0, read_float("run_usd", budget.get("run_usd"), 0.0, path, "budget")),
         budget_mode=budget_mode,
         budget_output_expansion=output_expansion,
         budget_thinking_tokens=thinking_tokens,
@@ -1068,7 +991,7 @@ def _apply_engine(raw: dict, path: Path, engine_override: str | None = None) -> 
         return raw, None, False
     if not isinstance(section, dict):
         raise ConfigError(f"{path}: [engine] must be a table")
-    _reject_unknown("engine", section, {"id"}, path)
+    reject_unknown("engine", section, {"id"}, path)
     engine_id = str(section.get("id") or "").strip()
     if not engine_id:
         raise ConfigError(f"{path}: [engine] id is required")

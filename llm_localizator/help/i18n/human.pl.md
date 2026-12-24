@@ -85,6 +85,11 @@ llm-localizator review-risk <project> --locale pl # the translations to read fir
 `llm-localizator guide` zawsze podaje następny krok i dopasowuje go do wybranego
 sposobu lokalizacji.
 
+**Przed dużym przebiegiem i po nim.** `preview <project>` pokazuje, które teksty zostaną przetłumaczone, dlaczego i ile
+najwyżej to będzie kosztować; `translate <project> --preview ID` tłumaczy potem dokładnie te teksty. `undo <project> --run last`
+pokazuje, co zmienił ostatni przebieg, a `--confirm` przywraca dawne teksty. To, co ludzie zmienili później, zostaje. Oba
+polecenia są też w aplikacji webowej.
+
 ## 4. Jak czytać wyniki
 
 **`check-keys`.**
@@ -157,7 +162,7 @@ Każdy wiersz przechodzi te same sprawdzenia co `set` i jest oznaczany jako edyc
 
 ```yaml
 - uses: actions/checkout@v4
-- uses: wwylon/llm-localizator/.github/actions/check@v0.6.13
+- uses: wwylon/llm-localizator/.github/actions/check@v0.6.14
   with:
     # fail-on-hardcoded: "true"
     # hardcoded-args: "--changed-only --format json"
@@ -168,7 +173,7 @@ Każdy wiersz przechodzi te same sprawdzenia co `set` i jest oznaczany jako edyc
 ```yaml
 repos:
   - repo: https://github.com/wwylon/llm-localizator
-    rev: v0.6.13
+    rev: v0.6.14
     hooks:
       - id: llm-localizator-validate
       # - id: llm-localizator-hardcoded   # --changed-only; needs git

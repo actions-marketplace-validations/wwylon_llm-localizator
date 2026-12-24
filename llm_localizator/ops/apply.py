@@ -55,7 +55,7 @@ def _apply_catalogue_gaps(
                 continue
             try:
                 existing = cat.load(locale, ns or None)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001
                 # A failed read must never fall back to {}: saving the merge
                 # would overwrite the whole namespace with only the new keys.
                 log.append(f"  skip {ns or '(default)'}/{locale}: cannot read catalogue ({exc})")
@@ -79,7 +79,7 @@ def _flat_catalogue(cat) -> bool:
     """True for catalogues with no namespaces, where a key needs no path-derived prefix."""
     try:
         names = set(cat.namespaces())
-    except Exception:
+    except Exception:  # noqa: BLE001
         return False
     return bool(names) and names <= {""}
 
@@ -158,7 +158,7 @@ def enqueue_translate_task(cfg: ProjectConfig) -> bool:
 
         if tq_available():
             return bool(tq_submit(cfg, "translate", {}).ok)
-    except Exception:
+    except Exception:  # noqa: BLE001
         pass
     return False
 
@@ -170,9 +170,9 @@ def op_apply(cfg: ProjectConfig, req: ApplyRequest) -> OpResult:
     Requires ``req.confirm = True`` (or ``--dry-run`` for preview).
     """
     if not req.confirm and not req.dry_run:
-        return OpResult(
-            ok=False, exit_code=64, command="apply",
-            summary="apply mode requires --confirm (or --dry-run to preview)",
+        return OpResult.fail(
+            "apply", "apply mode requires --confirm (or --dry-run to preview)",
+            exit_code=64,
             lines=[
                 "Pass --confirm to apply changes, or --dry-run to preview.",
                 "Source-file edits are shown but NOT applied automatically.",
@@ -181,22 +181,17 @@ def op_apply(cfg: ProjectConfig, req: ApplyRequest) -> OpResult:
 
     adapter = req.adapter or cfg.scan_adapter
     if not adapter:
-        return OpResult(
-            ok=False, exit_code=64, command="apply",
-            summary="no scan adapter configured",
-            lines=["Set [scan] adapter in .llm-localize.toml or pass --adapter."],
+        return OpResult.fail(
+            "apply", "no scan adapter configured",
+            exit_code=64, lines=["Set [scan] adapter in .llm-localize.toml or pass --adapter."],
         )
     if not cfg.scan_src_dirs:
-        return OpResult(
-            ok=False, exit_code=64, command="apply",
-            summary="no [scan] src_dirs configured",
-            lines=[],
-        )
+        return OpResult.fail("apply", "no [scan] src_dirs configured", exit_code=64, lines=[])
 
     try:
         scanner = scanner_from_config(cfg, adapter)
     except ValueError as exc:
-        return OpResult(ok=False, exit_code=64, command="apply", summary=str(exc))
+        return OpResult.fail("apply", str(exc), exit_code=64)
 
     result, _ = _scan_files(scanner, req.limit)
     hits = [

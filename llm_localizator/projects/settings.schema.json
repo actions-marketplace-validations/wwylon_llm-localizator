@@ -1,0 +1,1427 @@
+{
+ "$schema": "http://json-schema.org/draft-07/schema#",
+ "title": "Settings of llm-localizator (.llm-localize.toml)",
+ "type": "object",
+ "required": [
+  "project"
+ ],
+ "additionalProperties": false,
+ "properties": {
+  "apply": {
+   "type": "object",
+   "properties": {
+    "mode": {
+     "type": "string",
+     "enum": [
+      "manual",
+      "request",
+      "auto"
+     ],
+     "description": "What accepting a scan result does: manual (recorded; you run apply --confirm), request (a review ticket on the source locale; closing it applies the key), auto (the key is added and translation queued at once). Any other value is a config error\nDefault: manual"
+    }
+   },
+   "additionalProperties": false
+  },
+  "bridge": {
+   "type": "object",
+   "properties": {
+    "locale": {
+     "type": "string",
+     "description": "The language in between, for mode = \"custom\".\nDefault: none"
+    },
+    "mode": {
+     "type": "string",
+     "enum": [
+      "none",
+      "en",
+      "custom"
+     ],
+     "description": "Translate through another language first: none, en (through English) or custom (set locale).\nDefault: none"
+    },
+    "model": {
+     "type": "string",
+     "description": "Model for the step into the language in between.\nDefault: none"
+    },
+    "store": {
+     "type": "boolean",
+     "description": "Keep the text of the language in between. false only works when that language is the source language.\nDefault: true"
+    }
+   },
+   "additionalProperties": false
+  },
+  "budget": {
+   "type": "object",
+   "properties": {
+    "cloud_batch": {
+     "type": "boolean",
+     "description": "Prefer Anthropic Message Batches / OpenAI Batch (~50% off) when a cloud translate run has multiple LLM batches. A later run continues a batch that was not ready (details). DeepSeek and custom addresses have no Batch API.\nDefault: true"
+    },
+    "mode": {
+     "type": "string",
+     "enum": [
+      "on_request",
+      "dynamic"
+     ],
+     "description": "on_request spends only for --keys (translate, improve, review, rescore). dynamic may send every due string whose ceiling fits the remainder.\nDefault: \"on_request\""
+    },
+    "monthly_usd": {
+     "type": "number",
+     "description": "Cloud stays on the local provider until this is above 0. When [provider] itself is a paid cloud there is nothing local to stay on, so the run is refused, also once the budget is used up. A run that uses up the budget stops at the next batch: finished texts are saved, the rest waits. A cloud kind on localhost (LM Studio) is not paid.\nDefault: 0"
+    },
+    "output_expansion": {
+     "type": "number",
+     "description": "Output-token multiplier used only for the pre-flight ceiling.\nDefault: 2.0"
+    },
+    "run_usd": {
+     "type": "number",
+     "description": "Most one run may spend: a translate, improve, review or rescore run whose worst-case quote is above this is refused before anything is sent. 0 = no per-run limit (ADR-190).\nDefault: 0"
+    },
+    "thinking_tokens": {
+     "type": "integer",
+     "description": "Extra output tokens per request for adaptive-thinking models. Not the model's max output.\nDefault: 1024"
+    },
+    "rates": {
+     "type": "object",
+     "additionalProperties": {
+      "type": "object",
+      "properties": {
+       "input": {
+        "type": "number"
+       },
+       "long_after_tokens": {
+        "type": "number"
+       },
+       "long_input": {
+        "type": "number"
+       },
+       "long_output": {
+        "type": "number"
+       },
+       "output": {
+        "type": "number"
+       },
+       "thinking": {
+        "type": "boolean"
+       },
+       "usd_per_million_chars": {
+        "type": "number"
+       }
+      },
+      "additionalProperties": false
+     },
+     "description": "Your own prices per model: input and output in USD per 1M tokens, or usd_per_million_chars.\nDefault: none"
+    }
+   },
+   "additionalProperties": false
+  },
+  "catalog": {
+   "type": "object",
+   "properties": {
+    "allow_lossy_writes": {
+     "type": "boolean",
+     "description": "A file that would lose content when saved is refused (ADR-194). true writes it anyway. See check-roundtrip.\nDefault: false"
+    },
+    "format": {
+     "type": "string",
+     "enum": [
+      "android",
+      "android-xml",
+      "apple",
+      "arb",
+      "chrome",
+      "chrome-messages",
+      "csv",
+      "dotnet",
+      "flutter",
+      "gettext",
+      "glossary",
+      "go-i18n",
+      "hugo",
+      "i18next",
+      "ios-strings",
+      "ios-stringsdict",
+      "js-module",
+      "json-flat",
+      "json-nested",
+      "laravel",
+      "laravel-array",
+      "linguist",
+      "multilang-json",
+      "next-intl",
+      "php-array",
+      "po",
+      "properties",
+      "qt",
+      "qt-ts",
+      "rails",
+      "react-intl",
+      "resx",
+      "spring",
+      "toml",
+      "vue-i18n",
+      "webextension",
+      "xcode",
+      "xcstrings",
+      "xlf",
+      "xliff",
+      "yaml",
+      "yml"
+     ],
+     "description": "Typical path\nDefault: Aliases"
+    },
+    "namespaces": {
+     "type": [
+      "string",
+      "array"
+     ],
+     "items": {
+      "type": "string"
+     },
+     "description": "\"*\" discovers them from the source locale; a list restricts.\nDefault: \"*\""
+    },
+    "path": {
+     "type": "string",
+     "description": "Template. Must contain {locale}; omit {namespace} for single-file layouts.\nDefault: \"messages/{locale}/{namespace}.json\""
+    },
+    "skip_keys": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Keys never translated — brand names, identifiers.\nDefault: []"
+    },
+    "skip_namespaces": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Namespace, and every child, never translated. admin skips admin/users.\nDefault: []"
+    },
+    "source_branch": {
+     "type": "string",
+     "description": "The branch source texts are synced from. sync warns on any other branch.\nDefault: main"
+    },
+    "standard": {
+     "type": "string",
+     "description": "Message syntax. po and android-xml may only use icu. JSON, YAML, and ARB may use any registered standard. See adding-a-parser.md.\nDefault: \"icu\""
+    }
+   },
+   "additionalProperties": false
+  },
+  "collections": {
+   "type": "object",
+   "additionalProperties": {
+    "type": "object",
+    "properties": {
+     "dir": {
+      "type": "string"
+     },
+     "format": {
+      "type": "string"
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "remote"
+      ]
+     }
+    },
+    "additionalProperties": false
+   }
+  },
+  "delivery": {
+   "type": "object",
+   "properties": {
+    "require": {
+     "type": "string",
+     "enum": [
+      "none",
+      "verified",
+      "reviewed"
+     ],
+     "description": "verified or reviewed. Exports and the content bundle (GET /api/bundle) then ship only approved translations: verified needs a verification stamp, reviewed also needs no open review ticket. Unapproved cells are blank in an export and fall back to the source text in the bundle.\nDefault: none"
+    }
+   },
+   "additionalProperties": false
+  },
+  "documents": {
+   "type": "object",
+   "properties": {
+    "dir": {
+     "type": "string",
+     "description": "Holds <source_locale>/*.md; translations are written to <locale>/*.md alongside\nDefault: <root>/content/legal"
+    },
+    "model": {
+     "type": "string",
+     "description": "Legal register is where a small model's output stops being acceptable, so documents get their own default\nDefault: the locale's catalogue model"
+    },
+    "state_dir": {
+     "type": "string",
+     "description": "One <locale>.json per locale, recording each section's source hash\nDefault: <data_root>/documents-state when data_home = \"engine\"; else <dir>/.state"
+    }
+   },
+   "additionalProperties": false
+  },
+  "engine": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string",
+     "description": "One switch for provider and models. Settings you write in this file win over it.\nDefault: none"
+    }
+   },
+   "additionalProperties": false
+  },
+  "exclude": {
+   "type": "object",
+   "properties": {
+    "keys": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Globs tested against the namespace, namespace.key, namespace/key and the bare key. legal/ covers a namespace and its children"
+    },
+    "source_regex": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Python regexes; a source string that matches anywhere is excluded"
+    }
+   },
+   "additionalProperties": false
+  },
+  "gather": {
+   "type": "object",
+   "properties": {
+    "auto_stub": {
+     "type": "boolean",
+     "description": "Accepted, but has no effect at present.\nDefault: false"
+    }
+   },
+   "additionalProperties": false
+  },
+  "git_host": {
+   "type": "object",
+   "properties": {
+    "base": {
+     "type": "string",
+     "description": "Branch the pull request goes into.\nDefault: main"
+    },
+    "branch_prefix": {
+     "type": "string",
+     "description": "Start of the new branch name.\nDefault: l10n/"
+    },
+    "enabled": {
+     "type": "boolean",
+     "description": "Allow open-pr to send catalogue changes as a pull request.\nDefault: false"
+    },
+    "kind": {
+     "type": "string",
+     "enum": [
+      "github"
+     ],
+     "description": "The git host. Only github, through the gh program.\nDefault: github"
+    },
+    "remote": {
+     "type": "string",
+     "description": "Git remote to push to.\nDefault: origin"
+    }
+   },
+   "additionalProperties": false
+  },
+  "locales": {
+   "type": "object",
+   "properties": {
+    "asap": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Subset of targets preferred first in default sweeps (after pivot dependencies). Mutually exclusive with frozen. See.\nDefault: []"
+    },
+    "fallbacks": {
+     "type": "object",
+     "additionalProperties": {
+      "type": "string"
+     },
+     "description": "Language whose text the web editor shows as a hint when a text is missing: \"pt-BR\" = \"pt-PT\".\nDefault: {}"
+    },
+    "frozen": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Subset of targets skipped by default LLM sweeps (translate / improve / review / sync / documents / rescore and base tqdaemon blueprints). Still appear in status, validate, and the web UI. Explicit --locales (or checking a frozen locale in Ops) still runs them. Leave at least one non-frozen target. See.\nDefault: []"
+    },
+    "length_sensitive": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Languages where the history also keeps the long text when a text was shortened to fit.\nDefault: [\"de\"]"
+    },
+    "models": {
+     "type": "object",
+     "additionalProperties": {
+      "type": "string"
+     },
+     "description": "Model per language, and default for the rest.\nDefault: none"
+    },
+    "pivots": {
+     "type": "object",
+     "additionalProperties": {
+      "type": "string"
+     },
+     "description": "{ \"pt-BR\" = \"pt-PT\" } translates the variant with the reference supplied as context rather than from the source alone. The reference must itself be a target (or the source locale), and is automatically ordered first in a run.\nDefault: {}"
+    },
+    "prompt_family": {
+     "type": "object",
+     "additionalProperties": {
+      "type": "string",
+      "enum": [
+       "chat",
+       "mt_chat"
+      ]
+     },
+     "description": "Prompt instructions per language: chat or mt_chat.\nDefault: none"
+    },
+    "providers": {
+     "type": "object",
+     "additionalProperties": {
+      "type": "string"
+     },
+     "description": "Provider per language: the name of a [providers.<name>] table.\nDefault: none"
+    },
+    "targets": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Locales to translate into.\nDefault: []"
+    },
+    "roles": {
+     "type": "object",
+     "additionalProperties": {
+      "type": "object",
+      "properties": {
+       "judge": {
+        "type": "string",
+        "description": "Locale-specific LQS judge\nDefault: none"
+       },
+       "prefer_secondary": {
+        "type": "boolean",
+        "description": "Always spend a secondary candidate for this locale\nDefault: false"
+       },
+       "primary": {
+        "type": "string",
+        "description": "Translator for this locale\nDefault: none"
+       },
+       "secondary": {
+        "type": "string",
+        "description": "Second candidate on high-risk / low-band strings (Ollama-first; sequential load)\nDefault: none"
+       }
+      },
+      "additionalProperties": false
+     },
+     "description": "Models per language: primary, secondary, judge.\nDefault: none"
+    }
+   },
+   "additionalProperties": false
+  },
+  "notify": {
+   "type": "object",
+   "properties": {
+    "format": {
+     "type": "string",
+     "enum": [
+      "json",
+      "slack"
+     ],
+     "description": "json or slack.\nDefault: json"
+    },
+    "webhook": {
+     "type": "string",
+     "description": "Address that gets a message when a run ends, a review waits or the source changed.\nDefault: none"
+    }
+   },
+   "additionalProperties": false
+  },
+  "org": {
+   "type": "object",
+   "properties": {
+    "use": {
+     "type": "boolean",
+     "description": "Also read the translation memory and glossary of your organisation.\nDefault: false"
+    },
+    "contribute": {
+     "type": "boolean",
+     "description": "Also write text approved by people to the memory of your organisation.\nDefault: false"
+    }
+   },
+   "additionalProperties": false
+  },
+  "ownership": {
+   "type": "object",
+   "additionalProperties": {
+    "type": "string"
+   }
+  },
+  "permissions": {
+   "type": "object",
+   "additionalProperties": {
+    "type": "array",
+    "items": {
+     "type": "boolean"
+    },
+    "minItems": 4,
+    "maxItems": 4
+   }
+  },
+  "places": {
+   "type": "object",
+   "properties": {
+    "default": {
+     "type": "string",
+     "enum": [
+      "auto",
+      "request",
+      "review",
+      "never"
+     ],
+     "description": "What happens to texts no other place names: auto, request, review or never.\nDefault: auto"
+    }
+   },
+   "additionalProperties": {
+    "type": "object",
+    "properties": {
+     "policy": {
+      "type": "string",
+      "enum": [
+       "auto",
+       "request",
+       "review",
+       "never"
+      ]
+     }
+    },
+    "additionalProperties": false
+   }
+  },
+  "privacy": {
+   "type": "object",
+   "properties": {
+    "allow_cloud": {
+     "type": "boolean",
+     "description": "true or false without quotes; a quoted value is an error, as for every on/off setting. Lets cloud providers run when a budget is set. Without it a cloud kind falls back to the local provider. Dogfood ships named cheap-cloud providers (anthropic_haiku, openai_luna, deepseek_flash) with allow_cloud = false until you opt in.\nDefault: false"
+    },
+    "local_only": {
+     "type": "boolean",
+     "description": "Hard block. Loading fails if allow_cloud = true, if any [provider] / [providers.<id>] uses a cloud kind, if an Ollama URL is not localhost/loopback, or if [notify] webhook is not loopback. A provider built for a cloud kind raises instead of falling back.\nDefault: false"
+    }
+   },
+   "additionalProperties": false
+  },
+  "project": {
+   "type": "object",
+   "properties": {
+    "data_home": {
+     "type": "string",
+     "enum": [
+      "engine",
+      "project"
+     ],
+     "description": "engine stores state/history/scores/TM/review/budget (and related sidecars) under ~/.llm_localize/data/<name>/ (or $LLM_LOCALIZE_HOME/data/<name>/). project keeps them beside this config (legacy). Catalogues and editorial prompt files always stay in the consumer.\nDefault: \"engine\""
+    },
+    "display_name": {
+     "type": "string",
+     "maxLength": 120,
+     "description": "Name shown in the web editor, up to 120 characters.\nDefault: none"
+    },
+    "name": {
+     "type": "string",
+     "description": "Registry key and tqdaemon project name\nDefault: *required*"
+    },
+    "source_locale": {
+     "type": "string",
+     "description": "The language file catalogues are authored in. Must not appear in targets. Remote units carry their own source_locale and are not limited to this value.\nDefault: \"en\""
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "name"
+   ]
+  },
+  "prompt": {
+   "type": "object",
+   "properties": {
+    "audience": {
+     "type": "string",
+     "maxLength": 300,
+     "description": "Who reads the texts, up to 300 characters. [voice] audience is the preferred place.\nDefault: none"
+    },
+    "catalogue_semantic": {
+     "type": "boolean",
+     "description": "Inject similar live-catalogue English neighbours as few-shot examples (same embedding stack). Exact same-source siblings are always considered.\nDefault: false"
+    },
+    "context_dir": {
+     "type": "string",
+     "description": "Directory of <namespace>.json translator notes. Optional for po/arb/android-xml.\nDefault: none"
+    },
+    "description": {
+     "type": "string",
+     "maxLength": 2000,
+     "description": "What the product is, up to 2000 characters. [voice] description is the preferred place.\nDefault: none"
+    },
+    "domain": {
+     "type": "string",
+     "description": "One sentence describing the product, injected into every prompt. The single biggest lever on terminology quality.\nDefault: \"a software application\""
+    },
+    "examples_file": {
+     "type": "string",
+     "description": "JSON map {locale: [[source, target], ...]} of few-shot pairs (max 5 per locale).\nDefault: none"
+    },
+    "family": {
+     "type": "string",
+     "enum": [
+      "chat",
+      "mt_chat"
+     ],
+     "description": "Prompt instruction family: chat (full rules) or mt_chat (shorter, sense-focused). See.\nDefault: \"chat\""
+    },
+    "glossary": {
+     "type": "string",
+     "description": "Path to a glossary JSON file or a directory (global.json + <domain>.json). Directory mode injects global + matching domains only (R-10). Terms that match the English source are injected per string; the preamble only lists do-not-translate terms present in the batch.\nDefault: none"
+    },
+    "glossary_conflict": {
+     "type": "string",
+     "enum": [
+      "own",
+      "shared",
+      "flag"
+     ],
+     "description": "Which term wins when your glossary and a shared one differ: own, shared, or flag to report it.\nDefault: own"
+    },
+    "glossary_domains": {
+     "type": "object",
+     "additionalProperties": {
+      "type": [
+       "string",
+       "array"
+      ],
+      "items": {
+       "type": "string"
+      }
+     },
+     "description": "Namespace → domain name or list; merged with per-key context domain.\nDefault: {}"
+    },
+    "glossary_shared": {
+     "type": [
+      "string",
+      "array"
+     ],
+     "items": {
+      "type": "string"
+     },
+     "description": "One path or a list of read-only glossaries used next to your own.\nDefault: none"
+    },
+    "localize": {
+     "type": "string",
+     "enum": [
+      "source",
+      "target",
+      "per-model"
+     ],
+     "description": "Language of the prompt: source, target (translated for every language) or per-model.\nDefault: source"
+    },
+    "models": {
+     "type": "object",
+     "additionalProperties": {
+      "type": "object",
+      "properties": {
+       "text": {
+        "type": "string"
+       },
+       "localize": {
+        "type": "boolean"
+       }
+      },
+      "additionalProperties": false
+     },
+     "description": "Extra prompt text for one model: text, and localize to translate it.\nDefault: none"
+    },
+    "register": {
+     "type": "string",
+     "description": "informal or formal second-person guidance (and DeepL formality).\nDefault: \"informal\""
+    },
+    "style_preset": {
+     "type": "string",
+     "enum": [
+      "",
+      "faithful",
+      "fluid",
+      "creative"
+     ],
+     "description": "Writing style for all languages; the presets are listed under Style presets.\nDefault: none"
+    },
+    "style_presets": {
+     "type": "object",
+     "additionalProperties": {
+      "type": "string",
+      "enum": [
+       "faithful",
+       "fluid",
+       "creative"
+      ]
+     },
+     "description": "Writing style per language.\nDefault: none"
+    },
+    "styles": {
+     "type": "object",
+     "additionalProperties": {
+      "type": "object",
+      "properties": {
+       "register": {
+        "type": "string",
+        "enum": [
+         "",
+         "informal",
+         "formal"
+        ]
+       },
+       "notes": {
+        "type": "string",
+        "maxLength": 500
+       }
+      },
+      "additionalProperties": false
+     },
+     "description": "Per language: register (informal or formal) and notes, up to 500 characters.\nDefault: none"
+    },
+    "tm_dir": {
+     "type": "string",
+     "description": "Translation memory (exact reuse + near few-shot). See ADR-22; path follows data_home (ADR-112).\nDefault: <data_root>/.llm-tm"
+    },
+    "tm_semantic": {
+     "type": "boolean",
+     "description": "Use embedding similarity for TM near matches (n-gram default; MiniLM when LLM_LOCALIZE_EMBEDDINGS=1).\nDefault: false"
+    },
+    "tm_shared": {
+     "type": [
+      "string",
+      "array"
+     ],
+     "items": {
+      "type": "string"
+     },
+     "description": "One path or a list of read-only translation memories searched after the project TM, in order.\nDefault: none"
+    },
+    "tm_write": {
+     "type": "string",
+     "description": "One extra memory that also receives human-approved text (never machine output); one memory per client or product line.\nDefault: none"
+    },
+    "ui_context": {
+     "type": "boolean",
+     "description": "Add one [on screen: …] line per string from the captured screenshots (capture-screens): role, dialog or heading, width in px. Not part of the context fingerprint. Turn on only after a bakeoff shows it helps (ADR-12, ADR-170).\nDefault: false"
+    }
+   },
+   "additionalProperties": false
+  },
+  "provider": {
+   "type": "object",
+   "properties": {
+    "kind": {
+     "type": "string",
+     "description": "ollama, null (tests), ctranslate2 (MADLAD), anthropic, openai, deepseek, or deepl. Cloud kinds need env keys, [privacy] allow_cloud, and [budget] monthly_usd > 0.\nDefault: \"ollama\""
+    },
+    "url": {
+     "type": "string",
+     "description": "Base URL, no path (Ollama)\nDefault: \"http://localhost:11434\""
+    },
+    "keep_alive": {
+     "type": [
+      "string",
+      "number"
+     ],
+     "description": "The 5-minute default evicts the model between locale groups and forces a 13–18 s reload\nDefault: \"30m\""
+    },
+    "options": {
+     "type": "object",
+     "description": "Low temperature because translation wants literal output — the 0.8 default is why models invent placeholders. num_gpu = 99 forces full GPU offload.\nDefault: {temperature = 0.1, top_p = 0.9, num_gpu = 99}"
+    },
+    "timeout_batch_s": {
+     "type": "number",
+     "description": "Batch request\nDefault: 600"
+    },
+    "timeout_single_s": {
+     "type": "number",
+     "description": "Per-key fallback\nDefault: 300"
+    },
+    "timeout_shorten_s": {
+     "type": "number",
+     "description": "Shorten pass\nDefault: 120"
+    },
+    "model_path": {
+     "type": "string",
+     "description": "CTranslate2 model directory (when kind = \"ctranslate2\").\nDefault: \"\""
+    },
+    "api_key_env": {
+     "type": "string",
+     "description": "NAME of the environment variable that holds the key. Never the key itself.\nDefault: none"
+    }
+   },
+   "additionalProperties": false
+  },
+  "providers": {
+   "type": "object",
+   "additionalProperties": {
+    "type": "object",
+    "properties": {
+     "kind": {
+      "type": "string"
+     },
+     "url": {
+      "type": "string"
+     },
+     "keep_alive": {
+      "type": [
+       "string",
+       "number"
+      ]
+     },
+     "options": {
+      "type": "object"
+     },
+     "timeout_batch_s": {
+      "type": "number"
+     },
+     "timeout_single_s": {
+      "type": "number"
+     },
+     "timeout_shorten_s": {
+      "type": "number"
+     },
+     "model_path": {
+      "type": "string"
+     },
+     "api_key_env": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     }
+    },
+    "additionalProperties": false
+   }
+  },
+  "qa": {
+   "type": "object",
+   "properties": {
+    "base_url": {
+     "type": "string",
+     "description": "http:// or https:// origin of the running app\nDefault: required"
+    },
+    "clicks": {
+     "type": "object",
+     "additionalProperties": {
+      "type": [
+       "string",
+       "array"
+      ],
+      "items": {
+       "type": "string"
+      }
+     },
+     "description": "Per page: what to click before the page is captured.\nDefault: none"
+    },
+    "layout_locales": {
+     "type": [
+      "string",
+      "array"
+     ],
+     "items": {
+      "type": "string"
+     },
+     "description": "Locales that get the layout pass and screenshots; [] turns it off\nDefault: ar/zh among the project's locales"
+    },
+    "locale_mode": {
+     "type": "string",
+     "enum": [
+      "query",
+      "path",
+      "storage"
+     ],
+     "description": "query (?lang=xx), path (/xx/page) or storage (localStorage before load)\nDefault: \"query\""
+    },
+    "pages": {
+     "type": [
+      "string",
+      "array"
+     ],
+     "items": {
+      "type": "string"
+     },
+     "description": "Paths under base_url (may carry ?query / #hash)\nDefault: [\"/\"]"
+    },
+    "qa_locale": {
+     "type": "string",
+     "description": "Marker locale for the leftover pass\nDefault: \"en-XX\""
+    },
+    "query_param": {
+     "type": "string",
+     "description": "Query mode parameter\nDefault: \"lang\""
+    },
+    "ready_timeout": {
+     "type": "number",
+     "description": "Seconds to wait for start to answer\nDefault: 60"
+    },
+    "start": {
+     "type": [
+      "string",
+      "array"
+     ],
+     "items": {
+      "type": "string"
+     },
+     "description": "Command (array) that starts the app, run in the project root; only used when the app is not already answering and the crawl may serve (hardcoded-hunt --serve)\nDefault: []"
+    },
+    "storage_key": {
+     "type": "string",
+     "description": "Required for storage mode\nDefault: —"
+    },
+    "wait_for": {
+     "type": "object",
+     "additionalProperties": {
+      "type": "string"
+     },
+     "description": "Per page: the element that shows the page is ready.\nDefault: none"
+    }
+   },
+   "additionalProperties": false
+  },
+  "quality": {
+   "type": "object",
+   "properties": {
+    "band_approve": {
+     "type": "number",
+     "description": "With judge_model: from this score a text counts as good.\nDefault: 0.95"
+    },
+    "band_flag": {
+     "type": "number",
+     "description": "With judge_model: below this score a text is flagged.\nDefault: 0.90"
+    },
+    "band_retranslate": {
+     "type": "number",
+     "description": "With judge_model: below this score improve takes the text.\nDefault: 0.80"
+    },
+    "bt_batch_size": {
+     "type": "integer",
+     "description": "Keys per batch back-translation call in phase B and run-rescore.\nDefault: 5"
+    },
+    "bt_cloud_batch_size": {
+     "type": "integer",
+     "description": "Cloud scorer only: keys per back-translation request. 0 uses [translate] cloud_batch_size (50). A local scorer keeps bt_batch_size.\nDefault: 0"
+    },
+    "bt_workers": {
+     "type": "integer",
+     "description": "Cloud scorer only: back-translation requests sent at once. 1 sends them one by one (this also turns off the overlap below).\nDefault: 4"
+    },
+    "catalogue_semantic": {
+     "type": "boolean",
+     "description": "Old place of [prompt] catalogue_semantic.\nDefault: false"
+    },
+    "defer_scoring": {
+     "type": "boolean",
+     "description": "true / false / unset. Unset: defer when score_model ≠ translate pin and multi_sample < 2. Phase A writes scorer=heuristic; phase B batch-BT rescored keys. Restart resumes phase B from heuristic rows.\nDefault: auto"
+    },
+    "high_risk_patterns": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Regexes that trigger a secondary-model candidate when roles.secondary is set. Empty array disables the defaults.\nDefault: built-in list"
+    },
+    "improve_limit": {
+     "type": "integer",
+     "description": "Cap per improve run\nDefault: 50"
+    },
+    "improve_model": {
+     "type": "string",
+     "description": "Stronger local model for run-improve\nDefault: none"
+    },
+    "improve_multi_sample": {
+     "type": "integer",
+     "description": "Best-of-N sample count for run-improve specifically, so raising quality on the slow retranslate path doesn't also multiply cost on the fast translate path. Highest BT-scored candidate is kept.\nDefault: none (falls back to multi_sample)"
+    },
+    "improve_reject_cooldown_hours": {
+     "type": "integer",
+     "description": "How long that skip lasts (hours). 0 = skip until the source text changes or --include-rejected. A later successful improve clears the skip\nDefault: 168"
+    },
+    "improve_skip_rejected": {
+     "type": "boolean",
+     "description": "Skip keys whose latest history is KEEP (improve-reject) or FAIL (improve-fail) for the same source, so repeated --limit runs rotate through the backlog instead of re-trying the same stuck 100\nDefault: true"
+    },
+    "judge_model": {
+     "type": "string",
+     "description": "Opt-in LQS judge (structured JSON dimensions). Unset keeps BT scoring.\nDefault: none"
+    },
+    "judge_risky": {
+     "type": "boolean",
+     "description": "Judge one- and two-word keys (labels, buttons, frames) with the scoring model when no judge_model is set; a short key whose back-translation shares no word with the source is capped at 0.6 (ADR-125)\nDefault: true"
+    },
+    "length_sensitive": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Old place of [locales] length_sensitive.\nDefault: none"
+    },
+    "multi_sample": {
+     "type": "integer",
+     "description": "When ≥ 2, best-of-N at temperature 0.3 with BT scoring + refine loop (cap 3), for run-translate. Also via run-translate --multi-sample N.\nDefault: 1"
+    },
+    "score_model": {
+     "type": "string",
+     "description": "Back-translation / rescore model. When it differs from the translate pin, run-translate auto-defers LLM scoring to an in-process phase B (see defer_scoring).\nDefault: none (falls back to improve_model, then locale default)"
+    },
+    "score_provider": {
+     "type": "string",
+     "description": "Provider that scores, when it differs from the one that translates.\nDefault: none"
+    },
+    "threshold": {
+     "type": "number",
+     "description": "BT/heuristic cut: below this → flag / improve candidates\nDefault: 0.55"
+    },
+    "thresholds": {
+     "type": "object",
+     "additionalProperties": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+     },
+     "description": "Per-locale override of threshold, a table of locale = number ([quality.thresholds] then ar = 0.45). Keys must be target locales. There are no built-in per-locale defaults: measure first (llm-localizator bakeoff), then set the ones you need. Does not change the LQS bands.\nDefault: none"
+    },
+    "tiers": {
+     "type": "object",
+     "additionalProperties": {
+      "type": "string",
+      "enum": [
+       "human",
+       "review",
+       "auto"
+      ]
+     },
+     "description": "Per namespace or key pattern: human, review or auto.\nDefault: none"
+    },
+    "tm_semantic": {
+     "type": "boolean",
+     "description": "Old place of [prompt] tm_semantic.\nDefault: false"
+    },
+    "vision_model": {
+     "type": "string",
+     "description": "Vision-capable model for screenshot-context translation. Unset means screenshot attachment never runs, even if [prompt] context_dir entries set screen/image — this is opt-in, not automatic, since most local text models can't accept images. See.\nDefault: none"
+    },
+    "write_floor": {
+     "type": "number",
+     "description": "Candidates scoring below this are held as drafts (ADR-91), not written. A rerun of an unchanged source is also held unless it beats the stored score of the current text (ADR-117).\nDefault: 0.5 LQS / 0.35 BT"
+    }
+   },
+   "additionalProperties": false
+  },
+  "review": {
+   "type": "object",
+   "properties": {
+    "escalate_after_days": {
+     "type": "integer",
+     "description": "sync reports review tickets open longer than this. 0 turns it off.\nDefault: 0"
+    },
+    "require_approval_for": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "enum": [
+       "agent",
+       "machine",
+       "imported"
+      ]
+     },
+     "description": "Texts by agent, machine or imported that a person must approve before validate passes.\nDefault: []"
+    },
+    "sample_percent": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 100,
+     "description": "Share of the texts in the review tier that get a ticket.\nDefault: 100"
+    }
+   },
+   "additionalProperties": false
+  },
+  "scan": {
+   "type": "object",
+   "properties": {
+    "adapter": {
+     "type": "string",
+     "description": "next-intl, react-intl, raw-js, or source\nDefault: none"
+    },
+    "content_globs": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Opt-in: files whose text people read although they are not pages, e.g. [\"bot/replies/*.yml\", \"api/openapi.yaml\"]. Markdown, TOML and YAML matching a glob are read by the content scanner (YAML: title, description, summary, label … including >/| blocks). Off by default because OpenAPI and config YAML are usually developer docs. Markdown under content/, posts/, pages/, resources/, templates/ is read without it. A theme or starter repository ships sample posts there that are demo data, not its UI: add \"content/\" to exclude\nDefault: []"
+    },
+    "directive_aliases": {
+     "type": "boolean",
+     "description": "Also obey eslint and noqa comments that switch off a report.\nDefault: true"
+    },
+    "exclude": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Extra path fragments to skip, matched on whole path segments (features/design skips features/design/x.tsx, not features/designSystem.tsx). Cannot undo a built-in skip\nDefault: []"
+    },
+    "out_dir": {
+     "type": "string",
+     "description": "Where usage backreference artefacts are written\nDefault: none"
+    },
+    "routing_note": {
+     "type": "string",
+     "description": "One line telling agents how a literal is routed in this project (e.g. uiT(\"key\", \"fallback\") plus where keys go). Used in agent-hardcoded, apply and the Find strings agent prompts, instead of the scanner's generic wording.\nDefault: scanner default"
+    },
+    "server_dirs": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Python server packages; server-copy lists the people-facing strings they write into responses, and crawl leftovers are located there too (ADR-134)\nDefault: []"
+    },
+    "src_dirs": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Source roots to scan\nDefault: []"
+    },
+    "surfaces": {
+     "type": "object",
+     "additionalProperties": {
+      "type": "object",
+      "properties": {
+       "paths": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        },
+        "minItems": 1
+       },
+       "mode": {
+        "type": "string",
+        "enum": [
+         "fix",
+         "report",
+         "ignore"
+        ]
+       }
+      },
+      "additionalProperties": false,
+      "required": [
+       "paths"
+      ]
+     },
+     "description": "Named parts of the code: paths, and mode (fix, report or ignore).\nDefault: none"
+    },
+    "t_functions": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Names of your own translate wrappers (trKey, myT, ui.say): a literal passed to one is already routed, not hardcoded. A dotted name matches its last part too.\nDefault: []"
+    },
+    "unskip": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Same segment matching. Put a soft-skipped path (docs, scripts, …) back. Cannot resurrect node_modules\nDefault: []"
+    },
+    "unused_allow": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Key globs that validate --unused (V41) never reports, for keys built at run time\nDefault: []"
+    }
+   },
+   "additionalProperties": false
+  },
+  "source_policy": {
+   "type": "object",
+   "properties": {
+    "decisions_in": {
+     "type": "string",
+     "enum": [
+      "state",
+      "code"
+     ],
+     "description": "Where scan decisions are kept: state or code.\nDefault: state"
+    },
+    "source_edits": {
+     "type": "string",
+     "enum": [
+      "never",
+      "patch",
+      "agent-branch"
+     ],
+     "description": "What patch may produce: never, patch or agent-branch.\nDefault: patch"
+    },
+    "target_branch": {
+     "type": "string",
+     "description": "Branch for the translated files.\nDefault: l10n/auto"
+    }
+   },
+   "additionalProperties": false
+  },
+  "state": {
+   "type": "object",
+   "properties": {
+    "dir": {
+     "type": "string",
+     "description": "Per-locale state files. With data_home = \"engine\" (default) that is ~/.llm_localize/data/<name>/.llm-state. Relative paths resolve against the data root.\nDefault: <data_root>/.llm-state"
+    },
+    "flags": {
+     "type": "string",
+     "description": "JSONL of developer-flagged bad translations, consumed by --flagged.\nDefault: none"
+    },
+    "history": {
+     "type": "string",
+     "description": "Per-locale history JSONL.\nDefault: <data_root>/.llm-history"
+    },
+    "scores": {
+     "type": "string",
+     "description": "Per-locale score files.\nDefault: <data_root>/.llm-scores"
+    }
+   },
+   "additionalProperties": false
+  },
+  "tasks": {
+   "type": "object",
+   "properties": {
+    "contribute_in_tasks_only": {
+     "type": "boolean",
+     "description": "A Translator may write a key only when a task (llm-localizator task) lists it and assigns that locale to them.\nDefault: false"
+    }
+   },
+   "additionalProperties": false
+  },
+  "text_models": {
+   "type": "object",
+   "properties": {
+    "namespaces": {
+     "type": "object",
+     "additionalProperties": {
+      "type": "string"
+     },
+     "description": "Model per namespace or pattern.\nDefault: none"
+    },
+    "collections": {
+     "type": "object",
+     "additionalProperties": {
+      "type": "string"
+     },
+     "description": "Model per collection.\nDefault: none"
+    }
+   },
+   "additionalProperties": false
+  },
+  "text_types": {
+   "type": "object",
+   "properties": {
+    "namespaces": {
+     "type": "object",
+     "additionalProperties": {
+      "type": "string",
+      "enum": [
+       "ui",
+       "marketing",
+       "legal",
+       "docs"
+      ]
+     },
+     "description": "Kind of text per namespace or pattern: ui, marketing, legal or docs.\nDefault: none"
+    },
+    "collections": {
+     "type": "object",
+     "additionalProperties": {
+      "type": "string",
+      "enum": [
+       "ui",
+       "marketing",
+       "legal",
+       "docs"
+      ]
+     },
+     "description": "Kind of text per collection.\nDefault: none"
+    }
+   },
+   "additionalProperties": false
+  },
+  "translate": {
+   "type": "object",
+   "properties": {
+    "approach": {
+     "type": "string",
+     "enum": [
+      "",
+      "local",
+      "cloud",
+      "agent",
+      "human",
+      "hybrid"
+     ],
+     "description": "Who translates: local, cloud, agent, human or hybrid.\nDefault: none"
+    },
+    "batch_size": {
+     "type": "integer",
+     "description": "Keys per LLM request on a local model. Queue blueprints pass it as --batch-size.\nDefault: 10"
+    },
+    "cloud_batch_size": {
+     "type": "integer",
+     "description": "Keys per request for a cloud (paying) locale. Measured on Haiku 5.5: no parse misses, same BT, half the wall time of batch size 10.\nDefault: 50"
+    },
+    "enabled": {
+     "type": "boolean",
+     "description": "When false, sync will not enqueue translate.\nDefault: true"
+    },
+    "history_compact_every": {
+     "type": "integer",
+     "description": "Texts per save. At most this many are lost when a run is killed.\nDefault: 10"
+    },
+    "max_consecutive_rejects": {
+     "type": "integer",
+     "description": "Abort a run after this many consecutive rejects/skips (junk model output). Keeps already-written keys; exit 1. 0 disables.\nDefault: 10"
+    },
+    "min_keys": {
+     "type": "integer",
+     "description": "Per-locale pending-key floor for automated sync→translate chains only. Below this, run-translate exits 0 (skip 2 pending < min_keys 50) so tiny overnight backlogs do not warm the GPU. 0 disables. Operator-initiated translate (web ▶, Ops, llm-localizator translate) always bypasses via --ignore-min-keys. Also bypassed by --force, --flagged, and dry-run listing.\nDefault: 50"
+    },
+    "short_batch": {
+     "type": "boolean",
+     "description": "When true, strings under four words batch together even when the default planner would keep them single-key (UI label catalogues). ICU strings always stay single-key.\nDefault: false"
+    },
+    "soft_retry": {
+     "type": "boolean",
+     "description": "Retry once when an accepted translation carries a soft defect (Latin words the source lacks in a non-Latin locale, English stopwords, the source echoed back, an approved glossary term missing). The retry is kept only when it has fewer issues; nothing is rejected (ADR-8, ADR-57).\nDefault: true"
+    }
+   },
+   "additionalProperties": false
+  },
+  "validate": {
+   "type": "object",
+   "properties": {
+    "severity": {
+     "type": "object",
+     "additionalProperties": {
+      "type": "string",
+      "enum": [
+       "off",
+       "warning",
+       "error"
+      ]
+     },
+     "description": "Per check, for example V13: off, warning or error.\nDefault: none"
+    }
+   },
+   "additionalProperties": false
+  },
+  "visual": {
+   "type": "object",
+   "properties": {
+    "findings_path": {
+     "type": "string",
+     "description": "File with the findings of the screenshot check.\nDefault: none"
+    }
+   },
+   "additionalProperties": false
+  },
+  "voice": {
+   "type": "object",
+   "properties": {
+    "description": {
+     "type": "string",
+     "maxLength": 2000,
+     "description": "What the product is. Max 2000 characters. Same field as [prompt] description.\nDefault: none"
+    },
+    "audience": {
+     "type": "string",
+     "maxLength": 300,
+     "description": "Who reads the text. Max 300 characters. Same field as [prompt] audience.\nDefault: none"
+    },
+    "tone": {
+     "type": "string",
+     "maxLength": 300,
+     "description": "How it should sound, for example \"friendly and direct\". Max 300 characters. Prompt line Tone: ....\nDefault: none"
+    }
+   },
+   "additionalProperties": false
+  },
+  "web": {
+   "type": "object",
+   "properties": {
+    "accounts": {
+     "type": "boolean",
+     "description": "User accounts, login and roles for the web UI. Off: single user, no login page, the local browser is Admin. On: team mode (Admin, Supervisor, Developer, Translator). See web.md → Accounts and login (ADR-166)\nDefault: false"
+    },
+    "docs_url": {
+     "type": "string",
+     "description": "Address of your own copy of these docs, for links from the editor.\nDefault: none"
+    },
+    "overlay_edit": {
+     "type": "boolean",
+     "description": "Let pages of your app save corrections.\nDefault: false"
+    },
+    "profile": {
+     "type": "boolean",
+     "description": "Show how long each request of the web editor took.\nDefault: false"
+    },
+    "qa_locales": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Marker locales for painted-English QA (en-XX / en-XA). Enables the review-app language picker and /en-XX/… URL prefixes (ADR-110). Omit or [] in production. Never put these codes in [locales].targets. SPA consumers without llm_localizator web use pseudo --locale en-XX + storage-mode crawl instead — consumer-localization-checklist.md\nDefault: []"
+    },
+    "refresh_command": {
+     "type": "string",
+     "description": "What makes the running app serve edited catalogues (e.g. npm run build, pip install -e .); localization mode shows it when the app serves an older copy (web-runtime.md, ADR-172)\nDefault: \"\""
+    },
+    "runtime_path": {
+     "type": "string",
+     "description": "Where llm-localizator runtime install puts the shipped i18n.js, relative to the project root: a directory or a .js path (web-runtime.md, ADR-118)\nDefault: \"\""
+    }
+   },
+   "additionalProperties": false
+  },
+  "workflows": {
+   "type": "object",
+   "additionalProperties": {
+    "type": "object",
+    "properties": {
+     "high": {
+      "type": "number"
+     },
+     "locales": {},
+     "low": {
+      "type": "number"
+     },
+     "max_improve_loops": {},
+     "notify": {},
+     "rules": {},
+     "script": {}
+    },
+    "additionalProperties": false
+   }
+  }
+ }
+}

@@ -6,6 +6,7 @@ import time
 
 from ..projects import ProjectConfig
 from .init import op_init
+from .request_reader import FieldError, read_body
 from .types import GuideRequest, InitRequest
 from .dispatch_cmds import STREAMABLE, _REGISTRY
 from ..catalog.action_log import log_action
@@ -24,7 +25,7 @@ from .dispatch_util import (
 
 # estimate_cost prices the run the form is about to start, so it honours the same one-run engine (W4): a local
 # project with a cloud engine picked for one run must still get the cost prompt.
-_ENGINE_OPS = frozenset({"translate", "improve", "review", "rescore", "documents", "estimate_cost"})
+_ENGINE_OPS = frozenset({"translate", "improve", "review", "rescore", "documents", "estimate_cost", "preview"})
 
 
 def dispatch_op(
@@ -48,7 +49,6 @@ def dispatch_op(
 
     ``catalog`` / ``status_rows`` are optional AppState caches from the web UI.
     """
-    from .permissions import deny_message, role_allowed
 
     tok_c = _op_catalog.set(catalog)
     tok_r = _op_status_rows.set(status_rows)
@@ -84,7 +84,7 @@ def _dispatch_op_inner(
     started = time.perf_counter()
     if not role_allowed(role, perm_name, cfg=cfg):
         msg = deny_message(role, perm_name)
-        result = {"ok": False, "error": msg, "exit_code": 77, "summary": msg}
+        result: dict = {"ok": False, "error": msg, "exit_code": 77, "summary": msg}
         if mutating:
             _emit_op_json_log(
                 command=op_name,
@@ -94,12 +94,15 @@ def _dispatch_op_inner(
             )
         return result
 
+    try:
+        body = read_body(command, body)
+    except FieldError as exc:
+        return {"ok": False, "error": str(exc), "exit_code": 64, "summary": str(exc)}
+
     if command == "draft" and body.get("action") == "accept":
         from .permissions import task_scope_denied
 
-        refs = list(body.get("keys") or []) if not isinstance(body.get("keys"), str) else [
-            p.strip() for p in body["keys"].split(",") if p.strip()
-        ]
+        refs = list(body.get("keys") or [])
         if body.get("namespace") and body.get("key"):
             refs.append(f"{body['namespace']}.{body['key']}")
         denied = task_scope_denied(cfg, role, actor_name, str(body.get("locale") or ""), refs)
@@ -119,8 +122,6 @@ def _dispatch_op_inner(
             cfg = load_config(cfg.config_path, engine_override=str(body["engine"]))
         except ConfigError as exc:
             return {"ok": False, "error": str(exc), "exit_code": 2, "summary": str(exc)}
-
-    from .dispatch_util import FieldError
 
     try:
         result = _dispatch_op_body(cfg, command, body, report=report)
@@ -169,7 +170,7 @@ def _dispatch_op_inner(
 
 
 #: Asked by pages on their own; recording them would bury the real actions.
-_UNRECORDED = frozenset({"guide", "help", "commands", "projects", "source_review_queue", "estimate_cost"})
+_UNRECORDED = frozenset({"guide", "help", "commands", "projects", "source_review_queue", "estimate_cost", "batches", "explain_skip"})
 
 
 def _page_load(command: str, body: dict) -> bool:
@@ -183,6 +184,10 @@ def _page_load(command: str, body: dict) -> bool:
         return action not in ("set", "unset")
     if command == "approach":
         return not (body.get("set_to") or body.get("set"))
+    if command == "undo":
+        return not body.get("confirm")
+    if command == "analytics":
+        return bool(body.get("runs_only") or body.get("compare"))
     return command == "workflow" and not body.get("name")
 
 

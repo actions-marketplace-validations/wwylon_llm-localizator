@@ -1,4 +1,3 @@
-from pathlib import Path
 
 from llm_localizator.ops.dispatch import dispatch_op
 from llm_localizator.ops.explain_skip import explain_key

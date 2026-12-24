@@ -12,6 +12,7 @@ from ..catalog.scores import ScoreStore
 from ..catalog.state import StateStore, parse_translated_at
 from ..pipeline.run_manifest import iter_run_records
 from ..projects import ProjectConfig
+from .compare_runs import compare_lines, compare_runs
 from .types import AnalyticsRequest, OpResult
 
 Reporter = Callable[[str], None]
@@ -118,6 +119,7 @@ def collect_run_analytics(
             "rate": rate,
             "metrics": row.get("metrics"),
             "counts": row.get("counts"),
+            "outcome": row.get("outcome"),
         })
 
     summary: dict[str, Any] = {
@@ -225,6 +227,18 @@ def op_analytics(
         if report is not None:
             report(msg)
 
+    if req.compare:
+        if len(req.compare) != 2:
+            return OpResult.fail("analytics", "compare needs two runs", exit_code=64)
+        try:
+            data = compare_runs(cfg, *req.compare)
+        except ValueError as exc:
+            return OpResult.fail("analytics", str(exc), exit_code=64)
+        for line in compare_lines(data):
+            _report(line)
+        return OpResult(ok=True, exit_code=0, command="analytics", summary="compared two runs", lines=lines,
+                        data={"compare": data})
+
     runs = collect_run_analytics(
         cfg,
         since=req.since,
@@ -233,7 +247,7 @@ def op_analytics(
         model=req.model,
         last=req.last,
     )
-    lag = collect_lag_analytics(cfg, locales=req.locales)
+    lag = {} if req.runs_only else collect_lag_analytics(cfg, locales=req.locales)
 
     if req.fmt == "json":
         return OpResult(
@@ -275,6 +289,19 @@ def op_analytics(
     if len(runs["runs"]) > 20:
         _report(f"  … and {len(runs['runs']) - 20} more")
 
+    if lag:
+        _report_lag(lag, _report)
+    return OpResult(
+        ok=True,
+        exit_code=0,
+        command="analytics",
+        summary=f"{summary.get('runs', 0)} run(s) analyzed",
+        lines=lines,
+        data={"runs": runs, "lag": lag},
+    )
+
+
+def _report_lag(lag: dict, _report: Reporter) -> None:
     _report("Lag (hours from translated_at):")
     score_lag = lag["score_lag"]
     if score_lag.get("samples"):
@@ -289,12 +316,3 @@ def op_analytics(
         _report(f"  verify: median {verify_lag['median_h']}h (n={verify_lag['samples']})")
     else:
         _report("  verify: no paired timestamps")
-
-    return OpResult(
-        ok=True,
-        exit_code=0,
-        command="analytics",
-        summary=f"{summary.get('runs', 0)} run(s) analyzed",
-        lines=lines,
-        data={"runs": runs, "lag": lag},
-    )

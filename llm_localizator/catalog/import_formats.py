@@ -460,7 +460,7 @@ def _apply_review_approvals(cfg, catalog, rows, locales, review: dict, result, *
             if not isinstance(now, str) or now.strip() != text or not text:
                 refused.append({"locale": loc, "key": label, "error": "text differs from what was approved"})
                 continue
-            done = verify_translation(cfg, locale=loc, namespace=ns, key=key, verified_by=who,
+            done = verify_translation(cfg, locale=loc, namespace=ns, key=key, verified_by=who, expected=now,
                                       edited_by_name=str(review.get("reviewer") or "")[:60])
             (approved if done.get("ok") else refused).append(
                 {"locale": loc, "key": label, **({} if done.get("ok") else {"error": done.get("error")})})

@@ -208,30 +208,24 @@ def op_patch(cfg: ProjectConfig, req: PatchRequest) -> OpResult:
     the changeset as ``patch.json`` and a human-readable ``patch.md`` there.
     """
     if cfg.source_edits == "never":
-        return OpResult(
-            ok=False, exit_code=1, command="patch",
-            summary="source edits are disabled by [source_policy]",
+        return OpResult.fail(
+            "patch", "source edits are disabled by [source_policy]",
             lines=['[source_policy] source_edits = "never": reports only, no patch.',
                    'Set it to "patch" or "agent-branch" to allow patch output.'],
         )
     adapter = req.adapter or cfg.scan_adapter
     if not adapter:
-        return OpResult(
-            ok=False, exit_code=64, command="patch",
-            summary="no scan adapter configured",
-            lines=["Set [scan] adapter in .llm-localize.toml or pass --adapter."],
+        return OpResult.fail(
+            "patch", "no scan adapter configured",
+            exit_code=64, lines=["Set [scan] adapter in .llm-localize.toml or pass --adapter."],
         )
     if not cfg.scan_src_dirs:
-        return OpResult(
-            ok=False, exit_code=64, command="patch",
-            summary="no [scan] src_dirs configured",
-            lines=[],
-        )
+        return OpResult.fail("patch", "no [scan] src_dirs configured", exit_code=64, lines=[])
 
     try:
         scanner = scanner_from_config(cfg, adapter)
     except ValueError as exc:
-        return OpResult(ok=False, exit_code=64, command="patch", summary=str(exc))
+        return OpResult.fail("patch", str(exc), exit_code=64)
 
     result, _ = _scan_files(scanner, req.limit)
     hits = [

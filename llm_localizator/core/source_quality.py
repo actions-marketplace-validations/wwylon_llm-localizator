@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import re
 
+from .icu import brace_end
+
 __all__ = [
     "duplicate_source_findings",
     "placeholder_without_note",
@@ -163,18 +165,6 @@ _ICU_COMPLEX = re.compile(r"\s*[\w-]+\s*,\s*(?:plural|select|selectordinal)\s*,"
 _ICU_SELECTOR = re.compile(r"\s*(?:offset\s*:\s*\d+\s*)?(=?[\w-]+)\s*")
 
 
-def _matching_brace(text: str, open_at: int) -> int:
-    depth = 0
-    for i in range(open_at, len(text)):
-        if text[i] == "{":
-            depth += 1
-        elif text[i] == "}":
-            depth -= 1
-            if depth == 0:
-                return i
-    return -1
-
-
 def _pseudo_icu(text: str, xform) -> str:
     """Apply *xform* to the message text only; keep ICU syntax intact.
 
@@ -190,7 +180,7 @@ def _pseudo_icu(text: str, xform) -> str:
             out.append(xform(text[i:]))
             break
         out.append(xform(text[i:brace]))
-        close = _matching_brace(text, brace)
+        close = brace_end(text, brace)
         if close < 0:
             out.append(xform(text[brace:]))
             break
@@ -208,7 +198,7 @@ def _pseudo_icu(text: str, xform) -> str:
                     out.append(rest[k:])  # not well-formed: keep the remainder as-is
                     break
                 out.append(rest[k:sel.end()])
-                body_end = _matching_brace(rest, sel.end())
+                body_end = brace_end(rest, sel.end())
                 if body_end < 0:
                     out.append(rest[sel.end():])
                     break

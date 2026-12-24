@@ -113,7 +113,7 @@ def _fetch(url: str | None, *, write: bool, accept_unverified: bool) -> OpResult
     try:
         rows = fetch_engines(url, write=write, accept_unverified=accept_unverified)
     except EngineError as exc:
-        return OpResult(ok=False, exit_code=1, command="engine", summary=f"engine fetch failed: {exc}")
+        return OpResult.fail("engine", f"engine fetch failed: {exc}")
     lines = []
     for r in rows:
         trust = "verified" if r.verified else "UNVERIFIED"
@@ -167,11 +167,11 @@ def op_engine(
         return OpResult(ok=True, exit_code=0, command="engine", summary=summary, lines=lines, data=data)
 
     if not engine_id:
-        return OpResult(ok=False, exit_code=2, command="engine", summary=f"engine {action} needs an engine id")
+        return OpResult.fail("engine", f"engine {action} needs an engine id", exit_code=2)
     try:
         engine = get_engine(engine_id)
     except EngineError as exc:
-        return OpResult(ok=False, exit_code=2, command="engine", summary=str(exc), data=data)
+        return OpResult.fail("engine", str(exc), exit_code=2, data=data)
     lines = [f"{engine.id}: {engine.name} [{engine.status}]", f"  {engine.summary}"]
     if engine.evidence:
         lines.append(f"  evidence: {engine.evidence}")
@@ -180,17 +180,20 @@ def op_engine(
     if action == "show":
         return OpResult(ok=True, exit_code=0, command="engine", summary=f"engine {engine.id}", lines=lines, data=data)
     if action != "apply":
-        return OpResult(ok=False, exit_code=2, command="engine", summary=f"unknown engine action {action!r}")
+        return OpResult.fail("engine", f"unknown engine action {action!r}", exit_code=2)
 
     if engine.status == "unbenchmarked" and not accept_unbenchmarked:
-        return OpResult(ok=False, exit_code=3, command="engine", lines=lines, data=data, summary=(
+        return OpResult.fail(
+            "engine",
             f"{engine.id} has no benchmark evidence (ADR-12). Run a bakeoff first, or pass "
-            "--accept-unbenchmarked to switch anyway"))
+            "--accept-unbenchmarked to switch anyway",
+            exit_code=3, lines=lines, data=data,
+        )
     if not getattr(cfg, "config_path", None):
-        return OpResult(ok=False, exit_code=2, command="engine", summary="this project has no config file to write")
+        return OpResult.fail("engine", "this project has no config file to write", exit_code=2)
     error, removed = _apply(cfg, engine)
     if error:
-        return OpResult(ok=False, exit_code=1, command="engine", summary=f"config not written: {error}", data=data)
+        return OpResult.fail("engine", f"config not written: {error}", data=data)
     lines += ["", f"wrote [engine] id = \"{engine.id}\" to {cfg.config_path}", *removed, *_cloud_lines(cfg, engine)]
     if engine.cloud is False or not _cloud_lines(cfg, engine):
         lines.append("Queue blueprints: run `llm-localizator init <project> --taskqueue` to regenerate them for this engine.")

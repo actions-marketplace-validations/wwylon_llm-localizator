@@ -13,6 +13,7 @@ from llm_localizator.projects.demo import DEMO_NAME
 from llm_localizator.projects.registry import unregister_project
 
 
+@pytest.mark.slow
 def test_first_run_second_run_and_removed(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("LLM_LOCALIZE_HOME", str(tmp_path / "home"))
     monkeypatch.chdir(tmp_path)

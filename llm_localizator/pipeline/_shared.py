@@ -8,6 +8,7 @@ full translation engine.
 from __future__ import annotations
 
 import base64
+from collections.abc import Callable
 from pathlib import Path
 from dataclasses import dataclass
 
@@ -141,6 +142,21 @@ def _item_glossary(cfg: ProjectConfig, notes: ContextNotes, item: WorkItem) -> d
         shared=list(getattr(cfg, "glossary_shared", []) or []),
         conflict=getattr(cfg, "glossary_conflict", "own"),
     )
+
+
+def glossary_lookup(cfg: ProjectConfig, notes: ContextNotes) -> Callable[[object], dict]:
+    """``item -> its glossary`` for scoring many keys: one read-only dict per set of domains (code health C13)."""
+    by_domains: dict[tuple[str, ...], dict] = {}
+
+    def lookup(item) -> dict:
+        domains = tuple(cfg.glossary_domains_for(
+            item.namespace, key_domain=notes.domain(item.namespace, item.key)) or ())
+        found = by_domains.get(domains)
+        if found is None:
+            found = by_domains[domains] = _item_glossary(cfg, notes, item)
+        return found
+
+    return lookup
 
 
 def _payload(

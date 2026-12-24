@@ -19,7 +19,7 @@ ACTIONS = ("list", "link", "unlink")
 
 
 def _fail(summary: str, code: int = 64) -> OpResult:
-    return OpResult(ok=False, exit_code=code, command="screenshot-link", summary=summary, lines=[summary])
+    return OpResult.fail("screenshot-link", summary, exit_code=code, lines=[summary])
 
 
 def _dotted(namespace: str | None, key: str) -> str:

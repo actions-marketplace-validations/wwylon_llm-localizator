@@ -16,43 +16,30 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import functools
-import os
 import re
-import secrets
-import subprocess
 import threading
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
-from urllib.parse import urlparse
 
 from ..catalog import (
     Catalog, HistoryStore, ScoreStore, StateStore, catalog_for,
     needs_translation,
 )
-from ..catalog.io import atomic_write_text
-from ..catalog.mutation_lock import project_mutation_lock
 from ..projects.collections import (
     visible_collections,
 )
-from ..catalog.state import now_iso
-from ..core.standards import get_standard
-from ..core.validate import validate_translation_detailed
 from ..pipeline.validate import run_validation
-from ..pipeline.recording import record_candidate
-from ..core.quality import score_translation
 from ..projects import ContextNotes, ProjectConfig, load_glossary, load_registry
-from ..projects.context import write_context_entry
 from ..ops import build_commands_manifest
 from ..cli.main import build_parser
 from .index import (
     FULL_FINDINGS_THRESHOLD,
-    MAX_PAGE_LIMIT,
-    PAGE_SIZE_ALL_THRESHOLD,
+    MAX_PAGE_LIMIT as MAX_PAGE_LIMIT,
+    PAGE_SIZE_ALL_THRESHOLD as PAGE_SIZE_ALL_THRESHOLD,
     MessageIndex,
     clamp_limit,
     hydrate_rows,
-    index_cache_key,
 )
 
 __all__ = [
@@ -216,6 +203,7 @@ _SHELL_STATIC = {
     "/static/help.js": ("help.js", "application/javascript; charset=utf-8"),
     "/static/users.js": ("users.js", "application/javascript; charset=utf-8"),
     "/static/history.js": ("history.js", "application/javascript; charset=utf-8"),
+    "/static/history-runs.js": ("history-runs.js", "application/javascript; charset=utf-8"),
     "/static/screens.js": ("screens.js", "application/javascript; charset=utf-8"),
     "/static/translator-activity.js": (
         "translator-activity.js", "application/javascript; charset=utf-8",
@@ -339,7 +327,7 @@ def invalidate_caches(st: AppState) -> None:
         from . import handlers_get_reports as _hg
 
         _hg._ANALYSIS_CACHE.clear()
-    except Exception:
+    except Exception:  # noqa: BLE001
         pass
 
 
@@ -571,10 +559,11 @@ _OPS_REFRESH_SIDECARS = frozenset({
     "scan_decide",
     "scan-decide",
     "import",
+    "undo",
     "migrate_state",
     "migrate-state",
 })
-_OPS_BUST_CATALOG = frozenset({"reconcile", "import", "apply", "scan_decide", "scan-decide"})
+_OPS_BUST_CATALOG = frozenset({"reconcile", "import", "undo", "apply", "scan_decide", "scan-decide"})
 
 
 def _coverage_bucket(st: AppState, locale: str, namespace: str, key: str) -> str:
@@ -604,6 +593,7 @@ def patch_caches_after_save(
 ) -> None:
     """Patch index row and overview-stats after one key save; keep overview-lite."""
     with st.cache_lock:
+        st._cache_gen += 1  # whatever is being computed right now does not have this save
         new_bucket = _coverage_bucket(st, locale, namespace, key)
         if st._overview_stats_cache is not None and old_bucket is not None:
             if old_bucket != new_bucket:
@@ -631,6 +621,7 @@ def patch_caches_after_save(
                 if namespace != ns_scope and ns_scope != "__all__":
                     continue
                 index.patch_row(st, list(cache_key[0]), namespace, key)
+                restamp(st, index, locale, namespace)
         # Reporting snapshots are not patchable cheaply — drop them so progress /
         # usage / status / leverage / metrics refresh after the next GET.
         st._status_rows_cache = None
@@ -668,32 +659,6 @@ def _commands_manifest() -> dict:
 _INDEX_CACHE_CAP = 8
 _FINDINGS_CACHE_CAP = 200
 _STATES_CAP = 8
-_INDEX_BUILD_LOCKS: OrderedDict[tuple, threading.Lock] = OrderedDict()
-_INDEX_BUILD_LOCKS_GUARD = threading.Lock()
-
-
-def _bounded_build_lock(key: tuple) -> threading.Lock:
-    from .cache_bounds import LOCK_MAP_CAP, bounded_lock
-
-    return bounded_lock(
-        _INDEX_BUILD_LOCKS, key, guard=_INDEX_BUILD_LOCKS_GUARD, cap=LOCK_MAP_CAP,
-    )
-
-
-def reload_project_state(states: dict, name: str, *, default_project: str | None = None) -> AppState:
-    """Rebuild ``AppState`` for *name* from disk and store it in *states*."""
-    from ..projects import load_config, load_registry
-
-    entry = load_registry().get(name)
-    if entry is None:
-        raise ValueError(f"unknown project {name!r}")
-    cfg = load_config(entry.config_path)
-    st = build_state(cfg)
-    states[name] = st
-    if isinstance(states, OrderedDict):
-        states.move_to_end(name)
-        _prune_states(states, keep=default_project or name)
-    return st
 
 
 def store_state(states: dict, name: str, st: AppState, default_project: str | None = None) -> AppState:
@@ -721,41 +686,6 @@ def _prune_states(states: OrderedDict, *, keep: str | None) -> None:
         if victim is None:
             break
         states.pop(victim, None)
-
-
-def _message_index(
-    st: AppState,
-    locales: list[str],
-    namespace: str,
-) -> MessageIndex:
-    """Return a cached MessageIndex; build outside ``cache_lock`` so a slow
-    index does not stall provider-status / collect / other cache readers.
-    """
-    key = index_cache_key(locales, namespace)
-    with st.cache_lock:
-        if st._message_index_cache is None:
-            st._message_index_cache = OrderedDict()
-        hit = st._message_index_cache.get(key)
-        if hit is not None:
-            st._message_index_cache.move_to_end(key)
-            return hit
-    build_lock = _bounded_build_lock(key)
-    with build_lock:
-        with st.cache_lock:
-            if st._message_index_cache is None:
-                st._message_index_cache = OrderedDict()
-            hit = st._message_index_cache.get(key)
-            if hit is not None:
-                st._message_index_cache.move_to_end(key)
-                return hit
-        hit = MessageIndex.build(st, locales, namespace)
-        with st.cache_lock:
-            if st._message_index_cache is None:
-                st._message_index_cache = OrderedDict()
-            st._message_index_cache[key] = hit
-            while len(st._message_index_cache) > _INDEX_CACHE_CAP:
-                st._message_index_cache.popitem(last=False)
-            return hit
 
 
 def _source_total(st: AppState) -> tuple[int, dict[str, int]]:
@@ -1177,7 +1107,7 @@ def posted_translation(st: AppState, namespace: str, key: str, body: dict) -> st
     source = ""
     try:
         source = st.catalog.load(st.cfg.source_locale, namespace).get(key, "")
-    except Exception:
+    except Exception:  # noqa: BLE001
         source = ""
     branches = body.get("pluralBranches")
     if isinstance(branches, dict) and branches:
@@ -1189,7 +1119,7 @@ def posted_translation(st: AppState, namespace: str, key: str, body: dict) -> st
     return str(body.get("value") or "")
 
 
-
+from .index_cache import message_index as _message_index, restamp  # noqa: E402
 from .dashboard import (  # noqa: E402,F401  (re-exported)
     _dashboard_extras, _overview_from_index, _warm_full_index,
     overview, overview_lite, overview_stats,

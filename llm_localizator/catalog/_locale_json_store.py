@@ -71,6 +71,12 @@ class LocaleJsonStore:
         self._cache[locale] = (mtime, payload)
         return payload
 
+    def saved(self, locale: str) -> dict:
+        """The file as it is on disk, without the records that are not saved yet."""
+        self._load_checked(locale)
+        raw = json.loads(self._base_text.get(locale, "{}"))
+        return raw if isinstance(raw, dict) else {}
+
     def invalidate(self) -> None:
         self._cache.clear()
         self._written.clear()

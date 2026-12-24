@@ -11,11 +11,15 @@ from __future__ import annotations
 import abc
 from dataclasses import dataclass, field
 
-__all__ = ["Provider", "ProviderError", "CompletionRequest"]
+__all__ = ["Provider", "ProviderError", "OutputLimitError", "CompletionRequest"]
 
 
 class ProviderError(RuntimeError):
     """The backend could not produce a completion. Callers treat this as a skip."""
+
+
+class OutputLimitError(ProviderError):
+    """The answer was cut off at the length limit. The backend works; a smaller request may fit."""
 
 
 @dataclass
@@ -38,10 +42,17 @@ class CompletionRequest:
     system: str = ""
     # Opaque id for async Message/Batch APIs (maps custom_id → result).
     custom_id: str = ""
+    # One id per text asked for, in answer order: a later run finds the answers of a waiting batch by them (ADR-196).
+    item_ids: list[str] = field(default_factory=list)
 
 
 class Provider(abc.ABC):
     """A source of text completions."""
+
+    #: True when :meth:`complete_many` sends one asynchronous batch at a reduced price.
+    batch_api: bool = False
+    #: Remembers sent batches between runs; set by ``metered_complete_many`` (ADR-196).
+    batch_journal = None
 
     @abc.abstractmethod
     def complete(self, request: CompletionRequest) -> str:

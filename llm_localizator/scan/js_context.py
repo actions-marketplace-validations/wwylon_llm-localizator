@@ -127,6 +127,8 @@ def scan_js_literals(
         if verdict is None:
             continue
         conf, reason = verdict
+        if _in_font_list(text, lit.start):
+            continue
         line = line_number(text, lit.start) + line_offset
         shown = " ".join(lit.text.replace(_HOLE, " … ").split())
         if lit.next == "+" and lit.quote != "tpl-text":
@@ -135,7 +137,19 @@ def scan_js_literals(
                 joined_into.update(used)
                 shown = sentence
                 reason += "; a sentence built with +: use one ICU message with placeholders"
-        _add(result, seen, shown, rel, line, conf, reason)
+        _add(result, seen, shown, rel, line, conf, reason, whole=shown == " ".join(lit.text.split()))
+
+
+_GENERIC_FONT = re.compile(r"\b(?:sans-serif|monospace|system-ui)\b|-apple-system")
+
+
+def _in_font_list(text: str, start: int) -> bool:
+    """``["Roboto", "Arial", "sans-serif"]``: a list on this line that names a generic font holds font names."""
+    a = max(text.rfind("\n", 0, start), start - 400) + 1
+    b = text.find("\n", start)
+    b = min(b if b >= 0 else len(text), start + 400)
+    left, right = text.rfind("[", a, start), text.find("]", start, b)
+    return left >= 0 and right >= 0 and _GENERIC_FONT.search(text, left, right) is not None
 
 
 #: Between two pieces of one sentence: ``+``, or ``+ <simple expression> +``.

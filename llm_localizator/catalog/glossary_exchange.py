@@ -5,7 +5,6 @@ from __future__ import annotations
 import csv
 import io
 import xml.etree.ElementTree as ET
-from pathlib import Path
 
 from .xml_safe import xml_fromstring
 
@@ -182,10 +181,6 @@ def parse_tbx(text: str, *, path: str, source_locale: str) -> list[GlossaryRecor
             record.translations = targets
         records.append(record)
     return records
-
-
-def read_exchange(path: Path) -> str:
-    return Path(path).read_text(encoding="utf-8")
 
 
 def _lang_set(entry: ET.Element, locale: str, term: str) -> None:

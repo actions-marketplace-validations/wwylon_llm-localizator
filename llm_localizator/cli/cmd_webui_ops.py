@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import json
 
 from ..ops.apply_near import op_apply_near
 from ..ops.draft import op_draft

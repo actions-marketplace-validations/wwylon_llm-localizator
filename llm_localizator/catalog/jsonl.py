@@ -7,7 +7,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import TypeVar
 
-from .io import append_text_line, rewrite_text_locked
+from .io import append_text_line
 
 T = TypeVar("T")
 
@@ -46,6 +46,14 @@ def jsonl_lines(text: str) -> Iterator[str]:
         stripped = line.strip()
         if stripped:
             yield stripped
+
+
+def row_may_name(line: str, state_key: str) -> bool:
+    """False when a JSONL row cannot be about ``state_key``: a plain text search, much cheaper than parsing the row.
+
+    The end of the key stands in the row as it is, unless the row has a backslash (then it may be written escaped).
+    """
+    return state_key.rpartition(".")[2] in line or "\\" in line
 
 
 def load_jsonl_objects(
@@ -88,7 +96,3 @@ def load_jsonl_objects(
 def append_jsonl(path: Path, obj: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     append_text_line(path, json.dumps(obj, ensure_ascii=False))
-
-
-def rewrite_jsonl_lines(path: Path, lines: list[str]) -> None:
-    rewrite_text_locked(path, "\n".join(lines) + ("\n" if lines else ""))

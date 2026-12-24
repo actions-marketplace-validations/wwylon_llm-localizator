@@ -30,7 +30,7 @@ _ACTIONS = ("accept", "ignore", "reset", "status")
 
 
 def _fail(summary: str, code: int = 64) -> OpResult:
-    return OpResult(ok=False, exit_code=code, command="scan-decide", summary=summary)
+    return OpResult.fail("scan-decide", summary, exit_code=code)
 
 
 def _live_hits(cfg: ProjectConfig, req: ScanDecideRequest) -> tuple[list[dict], OpResult | None]:

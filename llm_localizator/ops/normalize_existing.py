@@ -17,7 +17,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from ..catalog import catalog_for
-from ..catalog.mutation_lock import project_mutation_lock
+from ..catalog.mutation_lock import lock_when
 from ..catalog.state import is_verified, state_key
 from ..core.normalize import normalize_candidate
 from ..pipeline.recording import provenance_stores, record_candidate
@@ -94,13 +94,20 @@ def op_normalize(
     namespaces: list[str] | None = None, write: bool = False,
     steps: list[str] | None = None,
 ) -> OpResult:
+    with lock_when(cfg, write):
+        return _normalize(cfg, locales, namespaces, write, steps)
+
+
+def _normalize(
+    cfg: ProjectConfig, locales: list[str] | None, namespaces: list[str] | None, write: bool,
+    steps: list[str] | None,
+) -> OpResult:
     command = "normalize"
     known = set(DEFAULT_STEPS) | set(OPT_IN_STEPS)
     steps_allowed = tuple(steps) if steps else DEFAULT_STEPS
     unknown = sorted(set(steps_allowed) - known)
     if unknown:
-        return OpResult(ok=False, exit_code=64, command=command,
-                        summary=f"unknown step(s) {unknown}; known: {sorted(known)}")
+        return OpResult.fail(command, f"unknown step(s) {unknown}; known: {sorted(known)}", exit_code=64)
     catalog = catalog_for(cfg)
     stores = provenance_stores(cfg)
     targets = cfg.resolve_locales(locales)
@@ -143,27 +150,26 @@ def op_normalize(
     grouped: dict[tuple[str, str], list[NormalizeFix]] = {}
     for f in fixes:
         grouped.setdefault((f.locale, f.namespace), []).append(f)
-    with project_mutation_lock(cfg):
-        for (locale, ns), group in grouped.items():
-            source = catalog.load(cfg.source_locale, ns)
-            catalog.write(locale, ns, {f.key: f.after for f in group}, source=source)
-            entries = stores.state.load(locale)
-            for f in group:
-                entry = entries.get(state_key(ns, f.key)) or {}
-                record_candidate(
-                    state=stores.state, scores=stores.scores, history=stores.history,
-                    locale=locale, namespace=ns, key=f.key, source=source[f.key],
-                    previous=f.before, text=f.after,
-                    model=str(entry.get("model") or "normalize"),
-                    quality_score=float(entry.get("quality_score") or 0.0),
-                    quality_signals=[f"normalize:{s}" for s in f.steps],
-                    trigger="normalize",
-                    status=str(entry.get("status") or "machine"),
-                    provider=entry.get("provider"),
-                    record_score=False,  # a cosmetic fix does not re-score the key
-                )
-        for locale in {f.locale for f in fixes}:
-            stores.state.save(locale)
+    for (locale, ns), group in grouped.items():
+        source = catalog.load(cfg.source_locale, ns)
+        catalog.write(locale, ns, {f.key: f.after for f in group}, source=source)
+        entries = stores.state.load(locale)
+        for f in group:
+            entry = entries.get(state_key(ns, f.key)) or {}
+            record_candidate(
+                state=stores.state, scores=stores.scores, history=stores.history,
+                locale=locale, namespace=ns, key=f.key, source=source[f.key],
+                previous=f.before, text=f.after,
+                model=str(entry.get("model") or "normalize"),
+                quality_score=float(entry.get("quality_score") or 0.0),
+                quality_signals=[f"normalize:{s}" for s in f.steps],
+                trigger="normalize",
+                status=str(entry.get("status") or "machine"),
+                provider=entry.get("provider"),
+                record_score=False,  # a cosmetic fix does not re-score the key
+            )
+    for locale in {f.locale for f in fixes}:
+        stores.state.save(locale)
     data["written"] = True
     return OpResult(ok=True, exit_code=0, command=command,
                     summary=f"normalized {len(fixes)} value(s)", lines=lines, data=data)

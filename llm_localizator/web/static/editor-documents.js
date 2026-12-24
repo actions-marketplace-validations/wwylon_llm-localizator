@@ -16,14 +16,26 @@
 
   ED.loadCollection = loadCollection;
 
+  /** What the screen is about; a late answer for something else is dropped (code health D7). */
+  function screenIs(name, path) {
+    var project = state.project;
+    var locale = state.locale;
+    return function () {
+      return state.project === project && state.locale === locale && state.collection === name
+        && (path == null || state.docPath === path);
+    };
+  }
+
   function loadCollection(name) {
     var list = document.getElementById("string-list");
     if (!list) return;
     state.collection = name;
     state.docPath = state.docPath || null;
     state.docSection = state.docSection != null ? state.docSection : null;
+    var wanted = screenIs(name);
     apiGet("/api/collection-files", { collection: name, locale: state.locale })
       .then(function (payload) {
+        if (!wanted()) return;
         list.replaceChildren();
         var wrap = el("div", "tbl-wrap");
         var table = el("table", "editor-table");
@@ -65,11 +77,15 @@
   }
 
   function openCollectionFile(collection, path, list) {
+    var wanted = screenIs(collection, path);
     apiGet("/api/collection-file", {
       collection: collection,
       locale: state.locale,
       path: path,
     }).then(function (doc) {
+      if (!wanted()) return;
+      doc._project = state.project;
+      doc._locale = state.locale;
       var host = list || document.getElementById("string-list");
       if (!host) return;
       var existing = document.getElementById("collection-edit");
@@ -210,7 +226,13 @@
     area.lang = state.locale;
     area.spellcheck = true;
     area.rows = 16;
-    area.value = sec.target || "";
+    var draftId = LLMApi.drafts.id(doc._project, doc._locale, row.namespace, row.key);
+    var draft = LLMApi.drafts.get(draftId);
+    area.value = draft ? draft.value : (sec.target || "");
+    area.addEventListener("input", function () {
+      if (area.value === (sec.target || "")) LLMApi.drafts.drop(draftId);
+      else LLMApi.drafts.keep(draftId, area.value, sec.target || "");
+    });
     label.appendChild(area);
     host.appendChild(label);
 
@@ -224,19 +246,31 @@
 
     var actions = el("div", "actions");
     function doSave() {
+      var text = area.value;
+      var held = LLMApi.drafts.get(draftId);
       post("/api/collection-file", {
+        project: doc._project,
         collection: doc.collection,
-        locale: state.locale,
+        locale: doc._locale,
         path: doc.path,
         section: sec.index,
-        text: area.value,
+        text: text,
+        expectedValue: held ? held.base : (sec.target || ""),
       }).then(function (data) {
+        if (data.conflict) {
+          sec.target = data.current || "";
+          LLMApi.drafts.rebase(draftId, sec.target);
+          data.error = (data.error || "") + " → " + (data.current || "—");
+        }
         if (!data.ok) throw new Error(data.error || uiT("ed_save_failed", "save failed"));
-        sec.target = area.value;
-        row.values[state.locale] = area.value;
+        sec.target = text;
+        row.values[doc._locale] = text;
+        if (area.value === text) LLMApi.drafts.drop(draftId);
+        else LLMApi.drafts.rebase(draftId, text);
         showError(uiT("ed_saved_section", "Saved {path}#{index}")
           .replace("{path}", doc.path)
           .replace("{index}", String(sec.index)));
+        if (state.docPath !== doc.path || state.locale !== doc._locale || area.value !== text) return;
         openCollectionFile(doc.collection, doc.path, document.getElementById("string-list"));
       }).catch(showError);
     }

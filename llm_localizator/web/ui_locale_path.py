@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import re
 
+from ..core.locale_ui import KNOWN_QA_LOCALES
+
 __all__ = [
     "BASE_UI_LOCALES",
     "KNOWN_QA_LOCALES",
@@ -25,8 +27,6 @@ __all__ = [
 
 # Production / consumer picker — no marker locales.
 BASE_UI_LOCALES = frozenset({"en", "de", "pl", "fr", "ar"})
-# Pseudo QA markers (ADR-110). Enable only via ``[web] qa_locales``.
-KNOWN_QA_LOCALES = frozenset({"en-XX", "en-XA"})
 # Back-compat: union of base + known QA (tests / call sites that do not
 # pass a project config still accept the marker in path parsing).
 UI_LOCALES = BASE_UI_LOCALES | KNOWN_QA_LOCALES

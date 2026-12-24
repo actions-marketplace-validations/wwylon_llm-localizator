@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from .base import HardcodedString, ScanResult, relative_posix
+from .base import HardcodedString, ScanResult, line_number, relative_posix
 from .prose import LabelWordMatcher, grade
 
 __all__ = ["is_xmlui_path", "scan_xmlui_file"]
@@ -75,19 +75,19 @@ def scan_xmlui_file(scanner, path: Path, lines: list[str], result: ScanResult) -
     text = "\n".join(lines)
     text = re.sub(r"<!--.*?-->", lambda m: re.sub(r"[^\n]", " ", m.group()), text, flags=re.S)
     for m in _ATTR.finditer(text):
-        line = text.count("\n", 0, m.start()) + 1
+        line = line_number(text, m.start())
         _add(result, rel, line, _clean(m.group(2)), "UI attribute in an XML layout, not a resource reference")
     if path.suffix.lower() == ".ui":
         for prop in _QT_PROP.finditer(text):
             m = _QT_STRING.search(text, prop.end(), prop.end() + 300)
             if m:
-                _add(result, rel, text.count("\n", 0, m.start()) + 1, _clean(m.group(1)), "Qt Designer text property")
+                _add(result, rel, line_number(text, m.start()), _clean(m.group(1)), "Qt Designer text property")
     elif _is_appstream(path):
         for m in _ELEMENT_TEXT.finditer(text):
             if m.group(1).lower() in _APPSTREAM_TEXT:
-                _add(result, rel, text.count("\n", 0, m.start(2)) + 1, _clean(m.group(2)), "AppStream store text")
+                _add(result, rel, line_number(text, m.start(2)), _clean(m.group(2)), "AppStream store text")
     elif path.suffix.lower() in {".xaml"}:
         for m in _ELEMENT_TEXT.finditer(text):
             if _VALUE_ELEMENTS.search(m.group(1)):
                 continue
-            _add(result, rel, text.count("\n", 0, m.start(2)) + 1, _clean(m.group(2)), "XAML element text")
+            _add(result, rel, line_number(text, m.start(2)), _clean(m.group(2)), "XAML element text")

@@ -409,6 +409,27 @@
     });
   }
 
+  /** Paid cloud batches whose answers are not saved yet (ADR-203). Nothing is shown when there is none. */
+  function batchesPanel(parent, mine) {
+    LLMApi.apiPost("/api/ops/batches", { project: project() }).then(function (data) {
+      var rows = (data && data.data && data.data.batches) || [];
+      if (mine !== loadToken || !rows.length) return;
+      var wrap = panel(parent, t("bt_title", "Paid batches that wait"), null);
+      wrap.appendChild(el("div", "pg-note", t("bt_hint", "The next translation of the same texts takes these answers. They are not paid for again.")));
+      rows.forEach(function (row) {
+        var line = el("div", "us-run-row");
+        line.appendChild(el("span", "pg-mono", row.batch || "—"));
+        line.appendChild(el("span", "", row.locale || ""));
+        line.appendChild(el("span", "", new Date(row.sent).toLocaleString() + " · " + row.model + " · "
+          + t("bt_texts", "texts: {n}").replace("{n}", String(row.texts))));
+        if (row.expired) line.lastChild.textContent += " · " + t("bt_expired", "too old to fetch");
+        line.appendChild(el("span", "pg-mono us-run-cost", row.counted ? t("bt_counted", "cost already counted")
+          : row.estimate_usd == null ? t("runs_not_recorded", "not recorded") : "≈ $" + Number(row.estimate_usd).toFixed(4)));
+        wrap.appendChild(line);
+      });
+    }).catch(function () { /* the rest of the page does not need it */ });
+  }
+
   // ---- load -------------------------------------------------------------------
 
   function render(data) {
@@ -428,6 +449,7 @@
     estimatePanel(wrapper, data.estimate || {});
     runsPanel(wrapper, data.runs || []);
     root.appendChild(wrapper);
+    batchesPanel(wrapper, loadToken);
   }
 
   var loadToken = 0;

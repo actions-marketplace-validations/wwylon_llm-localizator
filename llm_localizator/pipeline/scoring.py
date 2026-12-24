@@ -8,6 +8,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from ..core.provider_kinds import CLOUD_SCORER_KINDS
 from ..catalog import Catalog, StateStore
 from ..catalog.pricing import CLOUD_DEFAULT_MODEL
 from ..catalog.scores import ScoreStore, score_matches_text
@@ -557,7 +558,27 @@ def _locale_batches(
     return out
 
 
-_CLOUD_SCORER_KINDS = frozenset({"anthropic", "openai", "deepseek", "openai_compat"})
+
+
+def _needs_back_translation(cfg: ProjectConfig, item: PendingScoreItem) -> bool:
+    """False for a key a judge scores: the configured judge, or the short keys of ``judge_risky``."""
+    return risky_judge_model(cfg, item.locale, item.source) is None
+
+
+def _back_translate_items(
+    provider: Provider, cfg: ProjectConfig, bt_model: str, batch: list[PendingScoreItem],
+) -> list[str | None]:
+    """Back-translations in the order of ``batch``; ``None`` for a key that a judge scores, which is not sent."""
+    wanted = [i for i, item in enumerate(batch) if _needs_back_translation(cfg, item)]
+    out: list[str | None] = [None] * len(batch)
+    if wanted:
+        locale = batch[0].locale
+        backs = backtranslate_batch(
+            provider, [batch[i].translated for i in wanted], language_name(locale), bt_model, cfg, bill_locale=locale,
+        )
+        for i, back in zip(wanted, backs):
+            out[i] = back
+    return out
 
 
 def _prefetch_back_translations(
@@ -578,20 +599,17 @@ def _prefetch_back_translations(
     import time
     from concurrent.futures import ThreadPoolExecutor, as_completed
 
-    todo = [(start, batch) for start, batch in batches if not judge_model_for(cfg, batch[0].locale)]
+    todo = [(start, batch) for start, batch in batches if any(_needs_back_translation(cfg, i) for i in batch)]
     out: dict[int, list[str | None] | None] = {}
     if not todo:
         return out
 
     def work(batch):
-        return backtranslate_batch(
-            copy.copy(provider), [item.translated for item in batch],
-            language_name(batch[0].locale), bt_model, cfg, bill_locale=batch[0].locale,
-        )
+        return _back_translate_items(copy.copy(provider), cfg, bt_model, batch)
 
     started = time.monotonic()
     done_keys = 0
-    total_keys = sum(len(b) for _, b in todo)
+    total_keys = sum(_needs_back_translation(cfg, i) for _, b in todo for i in b)
     report(f"back-translating {total_keys} key(s) in {len(todo)} request(s), {workers} at a time")
     with ThreadPoolExecutor(max_workers=workers) as pool:
         # Each job runs in a copy of this context, so the run's budget hold (``budget.active_hold``) is seen.
@@ -602,7 +620,7 @@ def _prefetch_back_translations(
                 out[start] = future.result()
             except Exception:  # noqa: BLE001 - redone inline by the caller
                 out[start] = None
-            done_keys += len(batch)
+            done_keys += sum(_needs_back_translation(cfg, i) for i in batch)
             report(f"back-translated {done_keys}/{total_keys} key(s), {int(time.monotonic() - started)}s")
     return out
 
@@ -633,15 +651,12 @@ class BtPrefetcher:
     def submit(self, items: list[PendingScoreItem]) -> None:
         import copy
 
-        todo = [i for i in items if (i.translated or "").strip() and not judge_model_for(self.cfg, i.locale)]
+        todo = [i for i in items if (i.translated or "").strip() and _needs_back_translation(self.cfg, i)]
         if not todo:
             return
 
         def work(batch):
-            return backtranslate_batch(
-                copy.copy(self.provider), [i.translated for i in batch],
-                language_name(batch[0].locale), self.bt_model, self.cfg, bill_locale=batch[0].locale,
-            )
+            return _back_translate_items(copy.copy(self.provider), self.cfg, self.bt_model, batch)
 
         for _, batch in _locale_batches(todo, self.size):
             future = self._pool.submit(contextvars.copy_context().run, work, batch)  # sees the run's hold
@@ -651,13 +666,16 @@ class BtPrefetcher:
         self.report(f"back-translating {len(todo)} key(s) in the background ({self.submitted} so far)")
 
     def covers(self, batch: list[PendingScoreItem]) -> bool:
-        return all(self._key(i) in self._index for i in batch)
+        return all(self._key(i) in self._index for i in batch if _needs_back_translation(self.cfg, i))
 
     def get(self, batch: list[PendingScoreItem]) -> list[str | None] | None:
         """Back-translations for ``batch`` in order, or ``None`` when any request failed."""
         try:
             out = []
             for item in batch:
+                if not _needs_back_translation(self.cfg, item):
+                    out.append(None)
+                    continue
                 future, idx = self._index[self._key(item)]
                 out.append(future.result()[idx])
             return out
@@ -672,7 +690,7 @@ def rescore_items(
     provider: Provider,
     cfg: ProjectConfig,
     scores: ScoreStore,
-    glossary: dict,
+    glossary: dict | Callable[[PendingScoreItem], dict],
     items: list[PendingScoreItem],
     *,
     report: Reporter | None = None,
@@ -683,15 +701,20 @@ def rescore_items(
 ) -> tuple[int, list[str]]:
     """Score existing strings; update ScoreStore. Returns (updated, low_keys).
 
+    ``glossary`` is one dict for every key, or a function giving each key its own (``_shared.glossary_lookup``).
+
     Scores are written every ``save_every`` keys (at a batch boundary) and on
     any exit, so a crash or Ctrl-C keeps the work already paid for.
     """
     if not items:
         return 0, []
 
+    def _glossary(item: PendingScoreItem) -> dict:
+        return glossary(item) if callable(glossary) else glossary
+
     bt_model = score_model_for(cfg)
     batch_size = max(1, int(getattr(cfg, "bt_batch_size", 5) or 5))
-    cloud_scorer = getattr(provider, "kind", "") in _CLOUD_SCORER_KINDS
+    cloud_scorer = getattr(provider, "kind", "") in CLOUD_SCORER_KINDS
     workers = 1
     if cloud_scorer:
         # A cloud scorer takes big requests (same BT at half the wall time, HAIKU_BATCH_PROBE)
@@ -725,7 +748,7 @@ def rescore_items(
             translated=item.translated,
             locale=item.locale,
             language=language_name(item.locale),
-            glossary=glossary,
+            glossary=_glossary(item),
             cfg=cfg,
             max_chars=item.max_chars,
             message_key=item.message_key or (
@@ -759,26 +782,19 @@ def rescore_items(
     try:
         for start, batch in batches:
             backs: list[str | None]
-            if judge_model_for(cfg, batch[0].locale):
+            sent = sum(_needs_back_translation(cfg, i) for i in batch)
+            if not sent:
                 backs = [None] * len(batch)
             elif prefetcher is not None and prefetcher.covers(batch) and (got := prefetcher.get(batch)) is not None:
                 backs = got
             elif start in prefetched and prefetched[start] is not None:
                 backs = prefetched[start]
             else:
-                language = language_name(batch[0].locale)
                 with log_heartbeat(
-                    f"back-translating batch of {len(batch)}",
+                    f"back-translating batch of {sent}",
                     reporter=_report,
                 ):
-                    backs = backtranslate_batch(
-                        provider,
-                        [item.translated for item in batch],
-                        language,
-                        bt_model,
-                        cfg,
-                        bill_locale=batch[0].locale,
-                    )
+                    backs = _back_translate_items(provider, cfg, bt_model, batch)
 
             for offset, item in enumerate(batch):
                 done = start + offset + 1
@@ -795,7 +811,7 @@ def rescore_items(
                         translated=item.translated,
                         locale=item.locale,
                         language=language,
-                        glossary=glossary,
+                        glossary=_glossary(item),
                         cfg=cfg,
                         max_chars=item.max_chars,
                         back_translated=back,
@@ -848,7 +864,7 @@ def run_deferred_scoring_phase(
     cfg: ProjectConfig,
     provider: Provider,
     scores: ScoreStore,
-    glossary: dict,
+    glossary: dict | Callable[[PendingScoreItem], dict],
     items: list[PendingScoreItem],
     *,
     pin_model: str,

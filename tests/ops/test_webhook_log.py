@@ -40,6 +40,7 @@ def test_success_and_http_error_are_logged(tmp_path) -> None:
     assert "SECRET" not in log.read_text(encoding="utf-8")
 
 
+@pytest.mark.slow
 def test_connection_failure_and_refused_url_are_logged(tmp_path) -> None:
     log = tmp_path / "hook.jsonl"
     srv = _server(200)

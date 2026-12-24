@@ -246,6 +246,7 @@ entry or a context note (`context-note`) to the user.
 | V49 | error | project description leaked into the output | `cycle --repair` |
 | V50 | error | invented markup, or text moved outside an ICU message | `set` the plain text |
 | V51 | error | leading symbol dropped or spelled out | `set` with the symbol |
+| V55 | warning | an apostrophe quotes the placeholder after it | `set` with ’ or two apostrophes |
 <!-- /generated:checks -->
 
 In model runs, a translation scoring under `[quality] write_floor`, or a rerun that
@@ -303,6 +304,7 @@ Check the result with `llm-localizator validate <project>`.
 | `approach` | Show how this project can be localized (local, cloud, agent, human, hybrid) |
 | `badge` | Write a README SVG badge with translation coverage (no service needed) |
 | `bakeoff` | Compare local models on your own strings (evidence for ADR-12) |
+| `batches` | Paid cloud batches that were sent and whose answers are not saved yet (read-only) |
 | `bulk-clear` | Send stale or old machine translations back to the backlog (human keys are kept) |
 | `capture-screens` | Screenshot every string where it is used, with its box and layout checks (ADR-170) |
 | `check` | CI gate: exit 1 when translations are stale or incomplete (no LLM) |
@@ -323,6 +325,7 @@ Check the result with `llm-localizator validate <project>`.
 | `engine` | Pick the engine (provider + model for every pipeline role): Claude, DeepSeek, OpenAI or local by VRAM |
 | `estimate-cost` | Maximum USD to localize due strings with a cloud provider (no API call) |
 | `explain-scan` | Why the hardcoded-string scanner did or did not report FILE:LINE (skip rules, filters, sink, tier) |
+| `explain-skip` | Why a text is or is not translated, per language; without a text, lists the texts the settings leave out |
 | `export` | Export catalogue for translators (CSV, XLIFF, JSON or xlsx) |
 | `find-replace` | Find and replace text in one locale's translations (preview unless --confirm) |
 | `flag-source` | Flag an English string for source review |
@@ -352,6 +355,7 @@ Check the result with `llm-localizator validate <project>`.
 | `pack` | Save projects to one .llmpack file, to move them to another computer |
 | `patch` | Generate a structured changeset (hardcoded strings + catalogue gaps). Writes nothing. |
 | `places` | List or set the translation policy per text place |
+| `preview` | What a translate run would do and cost at most: texts per language and why (no LLM) |
 | `projects` | List, rename, relocate, remove or prune registered projects |
 | `pseudo` | Write a throwaway expanded locale (no state) |
 | `quality` | One-shot quality report for a project or for message files (no registration) |
@@ -378,6 +382,7 @@ Check the result with `llm-localizator validate <project>`.
 | `screenshot-link` | Attach screenshots to keys, with optional highlighted regions |
 | `server-copy` | People-facing English in Python server code ([scan] server_dirs) |
 | `set` | Write one translation through the candidate gate, with provenance stamps |
+| `settings-schema` | Help for .llm-localize.toml in your editor: setting names, choices, wrong types (no LLM) |
 | `skill` | Install or check the agent guide as a Claude skill in the project |
 | `source-diff` | Show what changed in one source string and which words need translating |
 | `source-review-queue` | List English strings flagged for review |
@@ -389,6 +394,7 @@ Check the result with `llm-localizator validate <project>`.
 | `tm-export` | Write one locale's translation memory as TMX |
 | `tm-import` | Merge a TMX file into the translation memory |
 | `translate` | Submit a translation job to tqdaemon and exit |
+| `undo` | Bring back the texts from before one run (lists the runs; preview unless --confirm) |
 | `unpack` | Restore projects from a .llmpack file |
 | `users` | Web UI accounts: list users, reset a forgotten password |
 | `validate` | Check catalogues for ICU, plural, glossary, and staleness problems (no LLM) |

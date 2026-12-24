@@ -20,11 +20,10 @@ Path template: ``translations/app_{locale}.ts`` (``de-DE`` is written ``de_DE``)
 
 from __future__ import annotations
 
-import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
-from xml.sax.saxutils import escape as xml_escape
-from xml.sax.saxutils import quoteattr
+from ..core.xmltext import escape as xml_escape
+from ..core.xmltext import quoteattr
 
 from ..core.plurals import (
     PluralSet, build_icu_plural, fill_catchall_categories, format_to_hash, gettext_plural_forms, gettext_slot_order,

@@ -38,7 +38,7 @@ def embeddings_available() -> bool:
 
         _transformer = SentenceTransformer("sentence-transformers/all-MiniLM-L6-v2")
         return True
-    except Exception:
+    except Exception:  # noqa: BLE001
         _transformer_failed = True
         return False
 

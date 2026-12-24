@@ -36,7 +36,7 @@ def test_every_request_field_is_read_by_the_builder() -> None:
     """A new TranslateRequest field must be wired here, or CLI/web/MCP silently drop it (the --engine bug)."""
     probe = {
         "locales": "pl", "collection": "docs", "namespace": "app", "namespaces": "app", "model": "m",
-        "batch_size": 3, "force": 1, "flagged": 1, "dry_run": 1, "multi_sample": 2, "manifest": "m.json",
+        "batch_size": 3, "force": 1, "flagged": 1, "dry_run": 1, "multi_sample": 2, "manifest": "m.json", "preview": "p",
         "submit": 1, "keys": "k", "pre_translate": 1, "tags": "t", "inline": 1, "icu_only": 1,
         "plain_only": 1, "sample": "layout", "only_missing": 1, "sync": 1, "engine": "e",
     }

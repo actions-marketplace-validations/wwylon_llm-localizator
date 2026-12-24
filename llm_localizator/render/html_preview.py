@@ -88,6 +88,6 @@ def preview_html(text: str, locale: str = "") -> str:
     try:
         parser.feed(text)
         parser.close()
-    except Exception:
+    except Exception:  # noqa: BLE001
         return html.escape(text)
     return "".join(parser.parts)

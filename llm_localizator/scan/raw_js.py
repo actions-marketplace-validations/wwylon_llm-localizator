@@ -33,6 +33,7 @@ from .js_context import context_pass, markup_text_pass, single_word_text
 from .prose import LabelWordMatcher, grade, is_prose
 from .usage_calls import routed_re
 from .sfc import blank_markup_comments
+from .views import blank
 
 __all__ = ["RawJsScanner", "UI_HELPER_SINKS"]
 
@@ -50,8 +51,51 @@ _HTML_LEADING = re.compile(r"^([^<>{}\n]{2,}?)\s*</[a-zA-Z]")
 #: One capitalised word: ``aria-label="Close"``, ``title="Delete"``.
 _CAP_WORD = LabelWordMatcher(3, 24)
 _USER_ATTR_PLAIN = re.compile(
-    r"""\b(title|placeholder|alt|aria-label)\s*=\s*["']([^"'{}\n]{3,})["']"""
+    r"""\b(title|placeholder|alt|aria-label)\s*=\s*(["'])((?:(?!\2)[^{}\n]){3,})\2"""
 )
+#: A script or style element with its code. Template scripts (``type="text/template"``) hold markup and stay.
+_CODE_BODY = re.compile(
+    r"""(<(script|style)\b(?![^>]*\btype\s*=\s*["']?(?:text/(?:html|template|ng-template|x-[\w-]+)|x-tmpl))[^>]*>)(.*?)(</\2\s*>)""",
+    re.S | re.I,
+)
+
+
+#: Markup inside a script's strings: a real tag (not ``a < b``) and the text up to the next one.
+_TAG_AND_TEXT = re.compile(r"</?[A-Za-z][^<>\n]*>(?:[^<>{}\n]*(?=<))?")
+
+
+def _blank_code_body(m: re.Match) -> str:
+    body = m.group(3)
+    if m.group(2).lower() == "style":
+        return m.group(1) + blank(body) + m.group(4)
+    out, pos = [], 0
+    for tag in _TAG_AND_TEXT.finditer(body):
+        out += [blank(body[pos:tag.start()]), tag.group()]
+        pos = tag.end()
+    return m.group(1) + "".join(out) + blank(body[pos:]) + m.group(4)
+
+
+#: ``"' + name + '"``: the quote that ends the JavaScript string around the markup, with its plus sign.
+_CONCAT = re.compile(r"""['"]\s*\+|\+\s*['"]""")
+#: Text inside a bound attribute: ``:title="open ? 'Hide the list' : 'Show the list'"``.
+_BOUND_TEXT = re.compile(r"""(?:^|[?:+(]|\|\||\?\?)\s*'((?:\\.|[^'\\\n]){3,})'(?!\s*[=!)\],])""")
+
+
+def _user_attrs(source: str):
+    """``(attribute, text)`` of the attributes people see. A bound one (Vue ``:title``, ``v-bind:title``) holds code:
+    only the strings it shows count."""
+    for m in _USER_ATTR_PLAIN.finditer(source):
+        attr, value = m.group(1), m.group(3)
+        if source[:m.start()].endswith(":"):
+            for text in _BOUND_TEXT.findall(value):
+                yield attr, text
+            continue
+        cut = _CONCAT.search(value)
+        value = value[:cut.start()] if cut else value
+        if len(value) >= 3:
+            yield attr, value
+
+
 _INNER_HTML = re.compile(r"""(?:innerHTML|textContent|outerHTML)\s*=\s*`([^`]{4,})`""")
 _INNER_HTML_QUOTED = re.compile(
     r"""(?:innerHTML|outerHTML)\s*=\s*(["'])((?:\\.|(?!\1)[^\\])*)\1""",
@@ -361,7 +405,7 @@ def _emit_html_fragment_prose(
         result.hardcoded.append(HardcodedString(
             text, rel, lineno, reason, confidence=conf,
         ))
-    for attr, value in _USER_ATTR_PLAIN.findall(html):
+    for attr, value in _user_attrs(html):
         value = value.strip()
         if _is_prose(value):
             result.hardcoded.append(HardcodedString(
@@ -408,15 +452,17 @@ class RawJsScanner(Scanner):
             lines = blank_markup_comments("\n".join(lines)).split("\n")
         text = "\n".join(lines)
         before = len(result.hardcoded)
+        # The code of ``<script>`` and ``<style>`` is not page text (``a > b && c < d``); context_pass reads scripts.
+        shown = _CODE_BODY.sub(_blank_code_body, text).split("\n") if is_html else lines
+
+        for m in _I18N_T.finditer(text):   # the whole text: a call may be spread over several lines
+            ns, bare = _split_key(m.group(1))
+            result.usages.append(Usage(ns, bare, rel, _line_at(text, m.start())))
 
         for lineno, line in enumerate(lines, 1):
             stripped = line.strip()
             if not stripped:
                 continue
-
-            for key in _I18N_T.findall(line):
-                ns, bare = _split_key(key)
-                result.usages.append(Usage(ns, bare, rel, lineno))
 
             for key in _DATA_I18N.findall(line):
                 ns, bare = _split_key(key)
@@ -428,7 +474,7 @@ class RawJsScanner(Scanner):
                 continue
 
             if is_html:
-                self._check_html_line(line, rel, lineno, result)
+                self._check_html_line(shown[lineno - 1], rel, lineno, result)
             else:
                 self._check_js_line(line, rel, lineno, result)
 
@@ -550,7 +596,7 @@ class RawJsScanner(Scanner):
                     text, rel, lineno, "single-word HTML text", confidence="medium",
                 ))
 
-        for attr, value in _USER_ATTR_PLAIN.findall(line):
+        for attr, value in _user_attrs(line):
             value = value.strip()
             if is_non_ui_literal(value) and not (_CAP_WORD.match(value) and attr != "alt"):
                 continue
@@ -672,7 +718,7 @@ class RawJsScanner(Scanner):
                     confidence="high",
                 ))
 
-        for attr, value in _USER_ATTR_PLAIN.findall(line):
+        for attr, value in _user_attrs(line):
             value = value.strip()
             if is_non_ui_literal(value):
                 continue

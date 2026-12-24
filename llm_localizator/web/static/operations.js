@@ -722,6 +722,9 @@
       if (field.type === "float") input.step = "any";
       if (field.default != null && field.default !== false) input.value = String(field.default);
     }
+    if (field.name === "preview" && current === "translate") {
+      input.value = new URLSearchParams(window.location.search).get("preview") || "";
+    }
     input.dataset.field = field.name;
     input.dataset.type = field.type || "str";
     return input;
@@ -1245,8 +1248,21 @@
           logBody.scrollTop = logBody.scrollHeight;
         }
         if (data.file_base64) download(data);
+        if (name === "preview" && name === current && data.data && data.data.preview) logBody.appendChild(runPreviewed(data.data, payload));
       });
     });
+  }
+
+  /** After a preview: open Translate, filled in for exactly the texts that were shown (ADR-200). */
+  function runPreviewed(plan, asked) {
+    var btn = el("button", "btn btn-primary", uiT("pv_run", "Translate exactly these"));
+    btn.type = "button";
+    btn.addEventListener("click", function () {
+      var address = "/app/operations?command=translate&preview=" + encodeURIComponent(plan.preview);
+      if (asked.locales && asked.locales.length) address += "&locales=" + encodeURIComponent([].concat(asked.locales).join(","));
+      (window.llmNavigate || function (url) { window.location.href = url; })(address);
+    });
+    return btn;
   }
 
   function download(data) {
@@ -1347,6 +1363,7 @@
       keys: payload.keys,
       namespace: payload.namespace,
       namespaces: payload.namespaces,
+      preview: payload.preview,
       // Review and rescore are priced as judge/BT calls, not as translation (ops.js does the same).
       purpose: (runCmd === "review" || runCmd === "rescore") ? runCmd : "translate",
     };

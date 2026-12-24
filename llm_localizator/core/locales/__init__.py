@@ -14,6 +14,8 @@ Modules load lazily on first ``profile()`` / ``all_profiles()`` so importing
 from __future__ import annotations
 
 import importlib
+from dataclasses import replace
+from functools import lru_cache
 from types import ModuleType
 
 from .base import (
@@ -39,6 +41,7 @@ _MODULE_NAMES: tuple[str, ...] = (
     "tr", "da", "nb", "fi", "is_", "id_", "bg", "hu", "cs", "el", "th", "vi", "ko",
     "en", "km", "lo", "my", "fa", "ur", "uk", "hi", "mr", "ne", "yi", "ps", "sd",
     "ug", "ku", "ckb", "dv", "sk", "ro", "hr", "sl", "no", "nn",
+    "sr", "bs", "be", "lt", "lv", "ga", "cy",
 )
 
 _DEFAULT = LocaleProfile(code="", name="", selectable=False)
@@ -106,6 +109,7 @@ def _ensure() -> tuple[list[LocaleProfile], dict[str, LocaleProfile]]:
     return _ALL, _INDEX
 
 
+@lru_cache(maxsize=512)
 def profile(locale: str | None) -> LocaleProfile:
     """The profile for ``locale``, falling back to its base language, then a default."""
     _all, index = _ensure()
@@ -117,7 +121,15 @@ def profile(locale: str | None) -> LocaleProfile:
         if "-" not in key:
             break
         key = key.rsplit("-", 1)[0]
-    return _DEFAULT
+    return _unknown(locale or "")
+
+
+@lru_cache(maxsize=256)
+def _unknown(locale: str) -> LocaleProfile:
+    """A language without a module still has its CLDR plural forms (code health C11)."""
+    from ..plural import cldr_categories
+
+    return replace(_DEFAULT, plural_categories=cldr_categories(locale)) if locale else _DEFAULT
 
 
 def all_profiles() -> list[LocaleProfile]:

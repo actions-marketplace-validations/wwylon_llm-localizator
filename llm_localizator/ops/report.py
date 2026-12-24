@@ -288,8 +288,7 @@ def op_report(
 ) -> OpResult:
     command = "report"
     if fmt not in REPORT_FORMATS:
-        return OpResult(ok=False, exit_code=64, command=command,
-                        summary=f"unknown format {fmt!r} ({'|'.join(REPORT_FORMATS)})")
+        return OpResult.fail(command, f"unknown format {fmt!r} ({'|'.join(REPORT_FORMATS)})", exit_code=64)
     facts = gather(cfg, locales=locales, review_limit=review_limit)
     if fmt == "json":
         text = json.dumps(facts, ensure_ascii=False, indent=2, default=str) + "\n"

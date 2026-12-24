@@ -86,4 +86,4 @@ def _op_glossary_import(cfg: ProjectConfig, req: GlossaryImportRequest) -> OpRes
 
 
 def _fail(command: str, summary: str) -> OpResult:
-    return OpResult(ok=False, exit_code=1, command=command, summary=summary, lines=[summary])
+    return OpResult.fail(command, summary, lines=[summary])

@@ -13,8 +13,6 @@ review, budget) default to ``~/.llm_localize/data/<name>/`` (ADR-112); set
 from __future__ import annotations
 
 import re
-import tomllib
-import warnings
 from dataclasses import dataclass, field, replace
 from typing import Any
 from pathlib import Path

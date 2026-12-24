@@ -19,6 +19,7 @@ from typing import Callable
 
 from ..catalog.history import HistoryStore
 from ..catalog.state import parse_translated_at
+from ..core.provider_kinds import ENGINE_KINDS
 from .config import ProjectConfig
 
 __all__ = [
@@ -27,7 +28,7 @@ __all__ = [
 ]
 
 NOREPLY_DOMAIN = "llm-localizator.invalid"
-_MACHINE_PROVIDERS = {"ollama", "ctranslate2", "anthropic", "deepl", "agent"}
+_MACHINE_PROVIDERS = ENGINE_KINDS | {"agent"}
 
 
 class GitHostError(RuntimeError):

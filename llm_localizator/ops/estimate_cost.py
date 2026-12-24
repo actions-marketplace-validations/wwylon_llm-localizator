@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Iterable
 from statistics import median
 
 from ..catalog.budget import BudgetStore
@@ -14,7 +15,7 @@ from ..projects.context import ContextNotes
 from .catalogue_gaps import iter_catalogue_gaps
 from .types import EstimateCostRequest, OpResult, resolve_namespaces
 
-__all__ = ["op_estimate_cost", "sources_for_estimate"]
+__all__ = ["billed_texts", "op_estimate_cost", "quote_texts", "sources_for_estimate"]
 
 _DUE = frozenset({"missing", "empty", "stale"})
 
@@ -25,35 +26,44 @@ def sources_for_estimate(
 ) -> dict[str, list[str]]:
     """Source strings that a cloud run would send, grouped by locale."""
     locales = list(req.locales) if req.locales else list(cfg.active_targets())
+    if req.preview:
+        from ..catalog import StateStore, catalog_for
+        from ..pipeline.manifest import read_plan
+
+        plan = read_plan(cfg, catalog_for(cfg), StateStore(cfg.state_root()), preview=req.preview)
+        return billed_texts(cfg, (row for row in plan.texts if not req.locales or row[0] in locales))
     if req.collection and req.collection != "messages":
         return _remote_sources(cfg, req.collection, locales, req.keys)
 
     namespaces = resolve_namespaces(req.namespace, req.namespaces)
     wanted = set(req.keys) if req.keys else None
+    return billed_texts(cfg, (
+        (gap.locale, gap.namespace, gap.key, gap.source)
+        for gap in iter_catalogue_gaps(cfg, locales=locales, namespaces=namespaces, reasons=_DUE)
+        if wanted is None or state_key(gap.namespace, gap.key) in wanted or gap.key in wanted
+    ))
+
+
+def billed_texts(cfg: ProjectConfig, rows: Iterable[tuple[str, str, str, str]]) -> dict[str, list[str]]:
+    """What is sent for each ``(locale, namespace, key, source)``, grouped by locale."""
     grouped: dict[str, list[str]] = defaultdict(list)
     notes = ContextNotes(cfg.context_dir)
-    for gap in iter_catalogue_gaps(
-        cfg, locales=locales, namespaces=namespaces, reasons=_DUE,
-    ):
-        label = state_key(gap.namespace, gap.key)
-        if wanted is not None and label not in wanted and gap.key not in wanted:
-            continue
-        text = gap.source
+    for locale, namespace, key, text in rows:
         # C-050: per-key notes ride in the prompt and are billed as input. DeepL gets
         # the bare source, so its character count must not include them.
-        if isinstance(text, str) and paying_cloud_kind(cfg, gap.locale) != "deepl":
+        if isinstance(text, str) and paying_cloud_kind(cfg, locale) != "deepl":
             extra = " ".join(
-                n for n in (notes.note(gap.namespace, gap.key), notes.llm_note(gap.namespace, gap.key)) if n
+                n for n in (notes.note(namespace, key), notes.llm_note(namespace, key)) if n
             )
-            glossary = _glossary_for(cfg, notes, gap.namespace, gap.key)
+            glossary = _glossary_for(cfg, notes, namespace, key)
             if glossary:
                 from ..core.glossary_match import format_glossary_annotation, glossary_hits
 
-                hits = format_glossary_annotation(glossary_hits(text, glossary, gap.locale))
+                hits = format_glossary_annotation(glossary_hits(text, glossary, locale))
                 extra = " ".join(n for n in (extra, hits) if n)
             if extra:
                 text = f"{text}\n{extra}"
-        grouped[gap.locale].append(text)
+        grouped[locale].append(text)
     return dict(grouped)
 
 
@@ -140,7 +150,7 @@ def _estimate_judged(cfg: ProjectConfig, req: EstimateCostRequest, locales: list
             overrides=getattr(cfg, "budget_rates", None) or None,
         )
     except PricingError as exc:
-        return OpResult(False, 1, "estimate-cost", str(exc))
+        return OpResult.fail("estimate-cost", str(exc))
     run_cap = float(getattr(cfg, "budget_run_usd", 0) or 0)
     over_run = run_cap > 0 and figures.max_usd > run_cap
     allowed = figures.max_usd <= remaining and not over_run
@@ -158,13 +168,21 @@ def op_estimate_cost(cfg: ProjectConfig, req: EstimateCostRequest) -> OpResult:
     locales = list(req.locales) if req.locales else list(cfg.active_targets())
     if req.purpose in ("review", "rescore"):
         return _estimate_judged(cfg, req, locales)
+    if req.preview and (req.keys or req.namespace or req.namespaces or req.collection):
+        return OpResult.fail("estimate-cost", "a preview already says which texts to price", exit_code=64)
     try:
         grouped = sources_for_estimate(cfg, req)
-    except Exception as exc:
-        return OpResult(
-            ok=False, exit_code=1, command="estimate-cost", summary=str(exc),
-        )
+    except Exception as exc:  # noqa: BLE001
+        return OpResult.fail("estimate-cost", str(exc))
+    if req.preview and not req.locales:
+        locales = list(grouped)  # a preview may hold a frozen language that somebody named
+    return quote_texts(cfg, locales, grouped, batch_size=req.batch_size, named=bool(req.keys or req.preview))
 
+
+def quote_texts(
+    cfg: ProjectConfig, locales: list[str], grouped: dict[str, list[str]], *, batch_size: int, named: bool,
+) -> OpResult:
+    """The most a run over these texts can cost. ``named``: a person chose the texts, so on_request allows them."""
     paying = [loc for loc in locales if paying_cloud_kind(cfg, loc)]
     cap = float(getattr(cfg, "budget_monthly_usd", 0) or 0)
     remaining = BudgetStore(cfg.budget_root()).remaining(cap) if cap > 0 else 0.0
@@ -202,7 +220,7 @@ def op_estimate_cost(cfg: ProjectConfig, req: EstimateCostRequest) -> OpResult:
             if not sources:
                 continue
             figures, provider, model = quote_locale(
-                cfg, locale, sources, batch_size=req.batch_size,
+                cfg, locale, sources, batch_size=batch_size,
             )
             max_usd += figures.max_usd
             batch_usd += figures.batch_usd
@@ -212,7 +230,7 @@ def op_estimate_cost(cfg: ProjectConfig, req: EstimateCostRequest) -> OpResult:
                 f"batch_usd={figures.batch_usd:.4f}  {provider}/{model}"
             )
     except PricingError as exc:
-        return OpResult(ok=False, exit_code=1, command="estimate-cost", summary=str(exc))
+        return OpResult.fail("estimate-cost", str(exc))
 
     allowed = max_usd <= remaining
     summary = (
@@ -226,7 +244,7 @@ def op_estimate_cost(cfg: ProjectConfig, req: EstimateCostRequest) -> OpResult:
         allowed = False
         summary += f"  over the per-run limit run_usd={run_cap:.2f}"
     lines.insert(0, summary)
-    if mode == "on_request" and not req.keys:
+    if mode == "on_request" and not named:
         lines.append(
             'on_request will not send until you pass --keys. '
             'mode = "dynamic" sends these due strings when the ceiling fits.'

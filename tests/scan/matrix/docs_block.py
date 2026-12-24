@@ -15,7 +15,6 @@ from llm_localizator.scan.base import UNSUPPORTED_UI_EXTENSIONS
 from llm_localizator.scan.tiers import tier_for
 
 from .runner import scores
-from .spec import LANGS
 
 BEGIN = "<!-- support-matrix:begin -->"
 END = "<!-- support-matrix:end -->"

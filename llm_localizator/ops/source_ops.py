@@ -34,14 +34,12 @@ def _tm_suggestions(
     from pathlib import Path
 
     from ..catalog.glossary_exchange import COLUMNS
-    from ..catalog.tm import TranslationMemory
     from ..pipeline.glossary_suggest import suggest_terms
     from ..projects.context import load_glossary
 
     if locale not in cfg.targets:
-        return OpResult(
-            ok=False, exit_code=1, command="glossary-propose",
-            summary=f"{locale!r} is not a target locale ({', '.join(cfg.targets) or 'none'})",
+        return OpResult.fail(
+            "glossary-propose", f"{locale!r} is not a target locale ({', '.join(cfg.targets) or 'none'})",
         )
     tm = cfg.open_tm()
     pairs = [
@@ -250,4 +248,4 @@ def _source_bytes(catalog, cfg) -> dict[str, bytes]:
 
 
 def _fail(command: str, summary: str) -> OpResult:
-    return OpResult(ok=False, exit_code=1, command=command, summary=summary, lines=[summary])
+    return OpResult.fail(command, summary, lines=[summary])

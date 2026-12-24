@@ -347,6 +347,23 @@ def price_sources(
     )
 
 
+def batch_estimate_usd(
+    requests: list, *, output_expansion: float, thinking_tokens: int, overrides: dict | None = None,
+) -> float | None:
+    """What a vendor batch of these completion requests costs about, at the batch price. None without a price."""
+    total = 0.0
+    for request in requests:
+        sources = list(request.source_texts or [request.prompt])
+        think = max(0, thinking_tokens) if model_thinks(request.model, overrides) else 0
+        rest = max(0, len(request.system) + len(request.prompt) - sum(map(len, sources)))
+        incoming, outgoing = _one_request(rest, sources, output_expansion, think, request.target_locale or "")
+        try:
+            total += token_usd(request.model, incoming, outgoing, overrides=overrides)
+        except PricingError:
+            return None
+    return round(total * BATCH_DISCOUNT, 6)
+
+
 def _one_request(
     preamble_chars: int,
     sources: list[str],

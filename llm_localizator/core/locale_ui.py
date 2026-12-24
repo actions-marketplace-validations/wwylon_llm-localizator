@@ -4,7 +4,11 @@ from __future__ import annotations
 
 from .locales import profile
 
-__all__ = ["text_direction", "font_family"]
+__all__ = ["KNOWN_QA_LOCALES", "text_direction", "font_family"]
+
+#: Pseudo QA markers (ADR-110), allowed only via ``[web] qa_locales``. Here and not in ``web``: reading a config
+#: must not load the web server.
+KNOWN_QA_LOCALES = frozenset({"en-XX", "en-XA"})
 
 _FONT_STACKS: dict[str, str] = {
     "latin": '"Noto Sans", system-ui, -apple-system, "Segoe UI", sans-serif',

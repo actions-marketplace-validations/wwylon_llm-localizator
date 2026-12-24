@@ -43,10 +43,9 @@ def op_import_review(cfg: ProjectConfig, *, locale: str, path: str | Path,
         with open(path, encoding="utf-8-sig", newline="") as fh:
             rows = list(csv.DictReader(fh))
     except OSError as exc:
-        return OpResult(ok=False, exit_code=2, command=command, summary=f"cannot read {path}: {exc}")
+        return OpResult.fail(command, f"cannot read {path}: {exc}", exit_code=2)
     if rows and not {"key", "decision"} <= set(rows[0]):
-        return OpResult(ok=False, exit_code=2, command=command,
-                        summary="not a review-risk CSV: needs key and decision columns")
+        return OpResult.fail(command, "not a review-risk CSV: needs key and decision columns", exit_code=2)
     written, rejected, skipped = [], [], 0
     lines: list[str] = []
     for row in rows:

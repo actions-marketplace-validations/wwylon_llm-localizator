@@ -6,7 +6,7 @@ build-backend = "hatchling.build"
 # PyPI distribution name. The import package is llm_localizator and the command is
 # llm-localizator; "llm-localize" on PyPI is an unrelated project.
 name = "llm_localizator"
-version = "0.6.13"
+version = "0.6.14"
 description = "Find hardcoded UI strings, draft translations with the right cloud or local LLM, validate catalogues in CI and review them as a human"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -87,19 +87,20 @@ extend-exclude = ["experiments", "plan"]
 
 [tool.ruff.lint]
 # Correctness only; style rules would churn the tree. Run: uvx ruff check llm_localizator tests scripts
-# F401 (unused import) stays off: many modules re-export on purpose. B023 stays off:
-# the flagged closures run inside the same loop iteration (false positives).
+# F401 (unused import): a name re-exported on purpose is written `from .x import name as name`.
+# B023 stays off: the flagged closures run inside the same loop iteration (false positives).
 select = [
     "E9", "F63", "F7", "F82",          # syntax errors, undefined names
-    "F541", "F811", "F841",            # placeholder-less f-string, redefinition, unused local
+    "F401", "F541", "F811", "F841",    # unused import, placeholder-less f-string, redefinition, unused local
     "E711", "E712", "E721", "E722",    # None/bool comparison, type(), bare except
     "B006", "B008", "B015", "B018",    # mutable defaults, calls in defaults, useless expressions
     "PLE",                             # pylint errors
+    "BLE001",                          # `except Exception`: name the errors, or say why with `# noqa: BLE001`
 ]
 
 [tool.ruff.lint.per-file-ignores]
 # pytest fixtures are imported and then shadowed by same-named test parameters.
-"tests/**" = ["F811"]
+"tests/**" = ["F811", "BLE001"]
 # Scanner fixtures are sample consumer code (scanned, never imported).
 "tests/scan/cases/**" = ["F"]
 
@@ -107,7 +108,12 @@ select = [
 python_version = "3.12"
 ignore_missing_imports = true
 check_untyped_defs = false
-files = ["llm_localizator/core", "llm_localizator/catalog"]
+files = [
+    "llm_localizator/core", "llm_localizator/catalog",
+    "llm_localizator/ops/types.py", "llm_localizator/ops/dispatch.py", "llm_localizator/ops/dispatch_cmds.py",
+    "llm_localizator/ops/dispatch_cmds_tools.py", "llm_localizator/ops/dispatch_util.py",
+    "llm_localizator/ops/request_reader.py", "llm_localizator/projects/config_schema.py",
+]
 
 [tool.coverage.run]
 source = ["llm_localizator"]

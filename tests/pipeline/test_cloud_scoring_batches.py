@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import threading
 
+import pytest
+
 from llm_localizator.catalog import ScoreStore
 from llm_localizator.pipeline.scoring import PendingScoreItem, rescore_items
 
@@ -178,3 +180,37 @@ def test_cloud_judge_calls_for_short_keys_run_in_parallel(project_root, make_con
     items = [PendingScoreItem("pl", "app", f"k{i}", "Save", f"Zapisz {i}") for i in range(2)]
     updated, _ = rescore_items(_FakeScorer("anthropic"), cfg, ScoreStore(tmp_path / "scores"), {}, items)
     assert updated == 2 and len(seen_threads) == 2
+
+
+@pytest.mark.parametrize("kind", ["ollama", "anthropic"])
+@pytest.mark.parametrize("ahead", [False, True])
+def test_short_keys_a_judge_scores_are_not_back_translated(project_root, make_config, tmp_path, monkeypatch, kind, ahead) -> None:
+    from llm_localizator.pipeline import scoring
+
+    cfg = make_config(project_root, scores_dir=tmp_path / "scores", score_model="scoremodel", judge_risky=True)
+    long = "Make a small image big."
+    items = [PendingScoreItem("pl", "app", f"k{i}", long if i % 2 else "Discard", f"Cel {i}") for i in range(12)]
+    sent: list[str] = []
+    backs: dict[str, str | None] = {}
+
+    def bt(_provider, texts, *_a, **_k):
+        sent.extend(texts)
+        return [f"back of {t}" for t in texts]
+
+    def with_bt(_provider, *, translated, back_translated, **_k):
+        backs[translated] = back_translated
+        return scoring.QualityResult(score=0.9)
+
+    monkeypatch.setattr(scoring, "backtranslate_batch", bt)
+    monkeypatch.setattr(scoring, "score_with_backtranslation", with_bt)
+    monkeypatch.setattr(scoring, "score_candidate", lambda *_a, **_k: scoring.QualityResult(score=0.8))
+    store, provider = ScoreStore(tmp_path / "scores"), _FakeScorer(kind)
+    pre = scoring.BtPrefetcher(cfg, provider, "scoremodel", lambda _m: None) if ahead else None
+    if pre is not None:
+        pre.submit(items)
+    updated, _ = rescore_items(provider, cfg, store, {}, items, prefetcher=pre)
+    if pre is not None:
+        pre.close()
+    assert updated == 12
+    assert sorted(sent) == sorted(f"Cel {i}" for i in range(1, 12, 2))  # each long key once, no short key
+    assert backs == {f"Cel {i}": f"back of Cel {i}" for i in range(1, 12, 2)}  # and each got its own

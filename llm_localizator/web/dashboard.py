@@ -13,7 +13,6 @@ from .server_logic import (
     _source_total,
     _tq_on_path,
     cached_status_rows,
-    needs_translation,
 )
 
 

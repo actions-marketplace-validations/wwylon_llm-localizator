@@ -308,7 +308,7 @@ _VALUES = {
     "pre_translate": True, "icu_only": True, "plain_only": True, "engine": "local-4gb",
 }
 #: Not in this table on purpose: need a file or a flag store (own tests), or run only in this process.
-_OWN_TESTS = {"collection", "manifest", "flagged", "sample", "doc_dir", "bypass_min_keys"}
+_OWN_TESTS = {"collection", "manifest", "preview", "flagged", "sample", "doc_dir", "bypass_min_keys"}
 
 
 @pytest.mark.parametrize("job", ["translate", "improve", "review", "rescore", "documents"])
@@ -551,6 +551,7 @@ def test_o8_check_refuses_an_unknown_language(tmp_path, capsys) -> None:
     assert "pll" in capsys.readouterr().err
 
 
+@pytest.mark.slow
 def test_o9_changed_files_from_a_subfolder_and_a_wrong_start_point(tmp_path) -> None:
     from llm_localizator.ops.git_scope import git_changed_paths
 
@@ -575,6 +576,7 @@ def test_o9_validate_stops_on_a_wrong_start_point(tmp_path, capsys) -> None:
     assert "no-such-tag" in "".join(capsys.readouterr())
 
 
+@pytest.mark.slow
 def test_c17_open_pr_names_files_from_the_project_folder(tmp_path) -> None:
     from llm_localizator.projects.git_host import changed_catalog_files, default_runner
 

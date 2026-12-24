@@ -22,8 +22,8 @@ from __future__ import annotations
 import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
-from xml.sax.saxutils import escape as xml_escape
-from xml.sax.saxutils import quoteattr
+from ..core.xmltext import escape as xml_escape
+from ..core.xmltext import quoteattr
 
 from .base import Catalog, FlatMessages, Message
 from .splice import apply_edits, indent_at, line_span, newline_of, read_source, write_source, xml_spans

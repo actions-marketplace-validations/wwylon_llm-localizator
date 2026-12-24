@@ -5,16 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from .config import ConfigError
-
-
-def reject_unknown(section: str, values: object, known: set[str], path: Path) -> None:
-    if not isinstance(values, dict):
-        return
-    bad = set(values) - known
-    if bad:
-        raise ConfigError(
-            f"{path}: unknown key(s) in [{section}]: {', '.join(sorted(bad))}"
-        )
+from .config_schema import read_float, read_int, reject_unknown
 
 
 def choice(label: str, value: object, allowed: tuple[str, ...], path: Path) -> str:
@@ -98,10 +89,10 @@ def parse_budget(budget: dict, path: Path) -> tuple[dict, str, float, int]:
         raise ConfigError(
             f"{path}: [budget] mode must be \"on_request\" or \"dynamic\", not {budget_mode!r}"
         )
-    output_expansion = float(budget.get("output_expansion", 2.0))
+    output_expansion = read_float("output_expansion", budget.get("output_expansion"), 2.0, path, "budget")
     if output_expansion <= 0:
         raise ConfigError(f"{path}: [budget] output_expansion must be > 0")
-    thinking_tokens = int(budget.get("thinking_tokens", 1024))
+    thinking_tokens = read_int("thinking_tokens", budget.get("thinking_tokens"), 1024, path, "budget")
     if thinking_tokens < 0:
         raise ConfigError(f"{path}: [budget] thinking_tokens must be >= 0")
     return rate_rows, budget_mode, output_expansion, thinking_tokens

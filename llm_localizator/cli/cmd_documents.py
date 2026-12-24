@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import difflib
-from pathlib import Path
 
 from ..catalog import catalog_for
 from ..ops.documents import (
@@ -20,6 +19,7 @@ from ..projects import resolve
 from ..projects.taskqueue import TaskqueueNotFound, submit
 from ..providers import project_provider
 from ..catalog.io import read_json
+from .output import print_result
 
 __all__ = ["run_submit", "run_documents", "run_review_cmd"]
 
@@ -40,11 +40,7 @@ def run_submit(args: argparse.Namespace, job: str) -> int:
             doc=getattr(args, "doc", None),
             doc_dir=getattr(args, "doc_dir", None),
         ))
-        if result.summary:
-            print(result.summary)
-        for line in result.lines:
-            print(line)
-        return result.exit_code
+        return print_result(result)
     if job == "review":
         from ..ops.review import op_review
         from ..ops.types import ReviewRequest
@@ -58,11 +54,7 @@ def run_submit(args: argparse.Namespace, job: str) -> int:
             namespace=getattr(args, "namespace", None),
             batch_size=getattr(args, "batch_size", None) or ReviewRequest.batch_size,
         ))
-        if result.summary:
-            print(result.summary)
-        for line in result.lines:
-            print(line)
-        return result.exit_code
+        return print_result(result)
     overrides: dict[str, str] = {}
     if getattr(args, "locales", None):
         overrides["--locales"] = ",".join(args.locales)

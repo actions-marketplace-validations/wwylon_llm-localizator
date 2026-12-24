@@ -126,11 +126,8 @@ def op_validate(cfg: ProjectConfig, req: ValidateRequest, *, catalog=None) -> Op
         )
     if report.scope_error:
         lines = [f"ERROR  {report.scope_error}"]
-        return OpResult(
-            ok=False,
-            exit_code=1,
-            command="validate",
-            summary=report.scope_error,
+        return OpResult.fail(
+            "validate", report.scope_error,
             lines=lines,
             data={
                 "scopeError": report.scope_error,

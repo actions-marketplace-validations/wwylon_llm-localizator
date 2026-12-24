@@ -15,6 +15,8 @@ differs from the defaults.
 | `code`, `name` | BCP-47 code and the English name used in prompts |
 | `script`, `direction`, `segmented` | Writing system, `ltr`/`rtl`, `False` when words are not separated by spaces (zh, ja, th, km, lo, my) |
 | `plural_categories`, `plural_example`, `gettext_plural_forms` | CLDR plural categories a translation must supply, an optional worked ICU example for the prompt, and the `Plural-Forms` header for new `.po` files |
+| `gettext_file_slots` | Order of the forms in `.po` files that differs from `plural_categories`: an older header (he), or a language that puts "zero" last (lv) |
+| `name_ending` | Longest ending the language writes straight onto a foreign name (fi `GitHubissa`: 5, pl `GitHubie`: 3). A do-not-translate name with a longer tail counts as missing. 0: only `s` |
 | `expansion_band` | Expected translated length as a fraction of English (V14) |
 | `hyphenate` | Insert soft hyphens in long compounds (de, nl, fi) |
 | `decimal_mark` | `","` or `"."`; `None` skips the number-format check (V38) |
@@ -52,9 +54,12 @@ differs from the defaults.
    )
    ```
 
-2. Import the module and add it to `_MODULES` in `core/locales/__init__.py`.
+2. Import the module and add it to `_MODULE_NAMES` in `core/locales/__init__.py`.
    The order is the order of language pickers. A guard test fails if a file in
    the folder is not registered.
+   **Do not type plural forms from memory.** `core/plural_rules.py` is generated from Unicode CLDR 49 (`scripts/gen_plural_rules.py`) and covers every
+   language, also those without a profile. `plural_categories` must name the same forms, and `gettext_plural_forms` must
+   put every number from 0 to 200 in the right one; a test checks both.
 3. For regional differences, add a `VARIANTS` map in the same file and build each
    entry with `dataclasses.replace(PROFILE, ...)`. Lookup is exact code, then the
    code without its last subtag (`fr-BE` finds `fr`), then a harmless default.

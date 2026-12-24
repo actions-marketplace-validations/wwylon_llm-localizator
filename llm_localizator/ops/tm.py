@@ -107,10 +107,9 @@ def _siblings(cfg: ProjectConfig, locale: str, namespace: str, key: str) -> list
 
 def op_concordance(cfg: ProjectConfig, req: ConcordanceRequest) -> OpResult:
     if not req.locale:
-        return OpResult(ok=False, exit_code=64, command="concordance", summary="locale is required")
+        return OpResult.fail("concordance", "locale is required", exit_code=64)
     if req.mode not in ("substring", "fuzzy"):
-        return OpResult(ok=False, exit_code=64, command="concordance",
-                        summary="mode must be substring or fuzzy")
+        return OpResult.fail("concordance", "mode must be substring or fuzzy", exit_code=64)
     tm = cfg.open_tm()
     if req.mode == "fuzzy":
         floor = min(1.0, max(0.1, float(req.min_similarity)))
@@ -251,7 +250,7 @@ def browse_payload(cfg: ProjectConfig, locale: str, *, provider: str = "", text:
 
 def op_tm_export(cfg: ProjectConfig, req: TmExportRequest) -> OpResult:
     if not req.locale:
-        return OpResult(ok=False, exit_code=64, command="tm-export", summary="locale is required")
+        return OpResult.fail("tm-export", "locale is required", exit_code=64)
     tm = cfg.open_tm()
     xml = export_tmx(tm, req.locale, cfg.source_locale)
     if req.path:
@@ -301,13 +300,10 @@ def op_tm_import(cfg: ProjectConfig, req: TmImportRequest) -> OpResult:
 
 def _op_tm_import(cfg: ProjectConfig, req: TmImportRequest) -> OpResult:
     if not req.locale:
-        return OpResult(ok=False, exit_code=64, command="tm-import", summary="locale is required")
+        return OpResult.fail("tm-import", "locale is required", exit_code=64)
     conflict = req.conflict or "skip"
     if conflict not in _CONFLICTS:
-        return OpResult(
-            ok=False, exit_code=64, command="tm-import",
-            summary=f"unknown conflict mode {conflict!r}",
-        )
+        return OpResult.fail("tm-import", f"unknown conflict mode {conflict!r}", exit_code=64)
     if req.tmx:
         xml = req.tmx
     elif req.path:
@@ -317,16 +313,13 @@ def _op_tm_import(cfg: ProjectConfig, req: TmImportRequest) -> OpResult:
                 path = cfg.root / path
             xml = path.read_text(encoding="utf-8")
         except OSError as exc:
-            return OpResult(
-                ok=False, exit_code=64, command="tm-import",
-                summary=f"cannot read TMX: {exc}",
-            )
+            return OpResult.fail("tm-import", f"cannot read TMX: {exc}", exit_code=64)
     else:
-        return OpResult(ok=False, exit_code=64, command="tm-import", summary="TMX path or text is required")
+        return OpResult.fail("tm-import", "TMX path or text is required", exit_code=64)
     try:
         units = parse_tmx(xml, req.locale)
     except ValueError as exc:
-        return OpResult(ok=False, exit_code=64, command="tm-import", summary=str(exc))
+        return OpResult.fail("tm-import", str(exc), exit_code=64)
 
     tm = cfg.open_tm()
     history = HistoryStore(cfg.history_root())

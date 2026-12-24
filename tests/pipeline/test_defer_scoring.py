@@ -140,10 +140,10 @@ def test_deferred_scoring_restart_after_partial_run(
     assert row.get("scorer") == "bt"
 
 
-def test_phase_b_receives_run_glossary_not_last_item_domain(
+def test_phase_b_scores_each_key_with_its_own_glossary(
     project_root, make_config, make_catalog, silent, monkeypatch,
 ) -> None:
-    """Phase B must not inherit the last item's domain glossary (Wave 0.2)."""
+    """Not the last item's domain (Wave 0.2) and not every domain at once (code health C13)."""
     gdir = project_root / "glossary"
     gdir.mkdir()
     (gdir / "global.json").write_text(
@@ -155,7 +155,7 @@ def test_phase_b_receives_run_glossary_not_last_item_domain(
     (gdir / "game.json").write_text(
         json.dumps({"terms": {"pot": {"pl": "pula"}}}), encoding="utf-8",
     )
-    setup_project(project_root, {"greet": "Hello", "invoice": "Invoice"})
+    setup_project(project_root, {"greet": "Hello", "invoice": "Send the invoice"})
     notes = project_root / "messages" / ".context"
     notes.mkdir(parents=True, exist_ok=True)
     write_json(notes / "app.json", {
@@ -174,8 +174,7 @@ def test_phase_b_receives_run_glossary_not_last_item_domain(
     captured: dict = {}
 
     def fake_phase(cfg, provider, scores, glossary, items, **kwargs):
-        captured["glossary"] = glossary
-        captured["n"] = len(items)
+        captured.update({item.key: set(glossary(item)["terms"]) for item in items})
         return len(items)
 
     monkeypatch.setattr(
@@ -185,9 +184,4 @@ def test_phase_b_receives_run_glossary_not_last_item_domain(
     run_translation(
         cfg, make_catalog(cfg), NullProvider(handler=tagged), report=silent,
     )
-    assert captured.get("n", 0) >= 1
-    terms = captured["glossary"].get("terms") or {}
-    # load_glossary(dir) merges all domains — must not be last-item billing-only.
-    assert "save" in terms
-    assert "pot" in terms
-    assert "invoice" in terms
+    assert captured == {"greet": {"save", "pot"}, "invoice": {"save", "pot", "invoice"}}

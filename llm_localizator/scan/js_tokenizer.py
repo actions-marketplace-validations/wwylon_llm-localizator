@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from .lexers.common import join_surrogates
 from .usage_calls import routed_re
 
 __all__ = ["JsLiteral", "iter_js_literals"]
@@ -20,6 +21,11 @@ _CODE_STARTS = re.compile(r"""[/"'`()\[\]{},]""")
 _CALLEE_BEFORE = re.compile(r"(?<![\w$])((?:new\s+)?[A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*)\s*$")
 _NAME_BEFORE = re.compile(r"""(?:([A-Za-z_$][\w$-]*)|["'](@?[\w$-]+)["'])\s*$""")
 _OPS = "=!<>&|?:+-*/%^~"
+_NEW = re.compile(r"new\s+")
+#: ``https://…`` in JSX text: the two slashes belong to an address.
+_URL_SCHEME = re.compile(r"\b(?:https?|wss?|ftp|file):$")
+#: A file with this many backticks that never close is not JavaScript we can follow.
+_MAX_STRAY = 50
 _REGEX_PREV_WORDS = {"return", "typeof", "case", "do", "else", "in", "of", "void", "yield", "await", "delete", "throw"}
 _ROUTED_FALLBACK = routed_re("js_fallback")
 # ``["act_col_x", "Label"]`` / ``("nav.home", "Home")``: catalogue key, then its fallback.
@@ -78,7 +84,7 @@ def _template_text_copy(parts: list[str]) -> bool:
 
 
 def _unescape(raw: str) -> str:
-    return re.sub(r"\\(u\{[0-9a-fA-F]+\}|u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|.)", _esc, raw, flags=re.S)
+    return join_surrogates(re.sub(r"\\(u\{[0-9a-fA-F]+\}|u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|.)", _esc, raw, flags=re.S))
 
 
 def _esc(m: re.Match) -> str:
@@ -156,6 +162,7 @@ class _Tokenizer:
         self.calls: list[str | None] = []  # callee per open "(" / None for [ {
         self.args: list[int] = []  # top-level comma count per open bracket
         self.kinds: list[str] = []  # the opener of each entry: "(", "[", "{" or "${"
+        self.stray: set[int] = set()  # backticks that never close (JSX text such as ``press ` to open``)
 
     def _push(self, kind: str, callee: str | None) -> None:
         self.kinds.append(kind)
@@ -187,6 +194,9 @@ class _Tokenizer:
         while i < n:
             ch = text[i]
             if ch == "/" and i + 1 < n and text[i + 1] == "/":
+                if _URL_SCHEME.search(text, max(0, i - 8), i):
+                    i += 2
+                    continue
                 nl = text.find("\n", i)
                 i = n if nl < 0 else nl
                 continue
@@ -208,9 +218,8 @@ class _Tokenizer:
                 continue
             if ch == "(":
                 m = _CALLEE_BEFORE.search(text, max(0, i - 120), i)
-                name = re.sub(r"\s+", "", m.group(1)) if m else None
-                if name and name.startswith("new"):
-                    name = name[3:]
+                # ``new Dialog(`` is a call of ``Dialog``; ``newsletter(`` keeps its name.
+                name = re.sub(r"\s+", "", _NEW.sub("", m.group(1), count=1) if _NEW.match(m.group(1)) else m.group(1)) if m else None
                 self._push("(", name)
             elif ch in "[{":
                 if ch == "{":
@@ -231,7 +240,11 @@ class _Tokenizer:
         return n
 
     def _regex_ok(self, i: int) -> bool:
+        if i > 0 and self.text[i - 1] == "<":
+            return False  # ``</b>`` closes a tag
         prev = _prev_token(self.text, i)
+        if prev == "}" and self.text.startswith(">", i + 1):
+            return False  # ``<Icon name={name} />``
         if not prev:
             return True
         if prev in _REGEX_PREV_WORDS:
@@ -300,6 +313,9 @@ class _Tokenizer:
 
     def _template(self, i: int) -> int:
         text, n = self.text, self.n
+        if i in self.stray:
+            return i + 1
+        found, opened = len(self.out), len(self.kinds)
         prev, _, callee, name = _prev_token(text, i), "", self._callee(), _name_before(text, i)
         parts: list[tuple[int, str]] = []
         j = i + 1
@@ -353,7 +369,12 @@ class _Tokenizer:
                 seg = j
                 continue
             j += 1
-        return n
+        # It never closes: a backtick in JSX text must not hide the rest of the file.
+        self.stray.add(i)
+        if len(self.stray) > _MAX_STRAY:
+            return n
+        del self.out[found:], self.kinds[opened:], self.calls[opened:], self.args[opened:]
+        return i + 1
 
 
 def iter_js_literals(text: str) -> list[JsLiteral]:

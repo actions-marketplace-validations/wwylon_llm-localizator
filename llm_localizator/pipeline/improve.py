@@ -12,14 +12,15 @@ from dataclasses import dataclass, field
 from typing import Any
 from datetime import datetime, timedelta, timezone
 
+from .run_outcome import finish_record
+from .undo_log import UndoLog
 from ._shared import WorkItem, _item_context, _item_glossary
 from ..catalog import Catalog, FlagStore, StateStore, catalog_for
 from ..catalog.history import HistoryEvent, HistoryStore, make_history_event
 from ..catalog.mutation_lock import project_mutation_lock
-from ..catalog.scores import ScoreStore, quality_score_of
+from ..catalog.scores import ScoreStore, quality_score_of, score_matches_text
 from ..catalog.state import is_locked, state_key, is_verified
 from ..core.cldr import language_name
-from ..catalog.tm import TranslationMemory
 from ..core.hash import src_hash
 from ..core.hyphens import apply_soft_hyphens
 from ..core.quality import QualityResult, is_improvement, sample_consistency, with_consistency
@@ -153,10 +154,8 @@ def collect_improve_keys(
                     continue
                 sk = state_key(ns, key)
                 entry = state.entry(locale, ns, key) or {}
-                if is_locked(entry):
-                    continue
-                if is_verified(entry):
-                    continue
+                if _protected(entry):
+                    continue  # a person's text is never rewritten, so it must not use up the limit either
                 cooling = skip_rejected and _stuck_still_cooling(
                     latest_by_locale.get(locale, {}).get(sk),
                     source=en,
@@ -434,12 +433,13 @@ class _Flusher:
 
     def __init__(
         self, cfg, catalog, state, history, scores, pending, flush_every: int,
-        *, run_id: str | None = None,
+        *, run_id: str | None = None, model: str | None = None,
     ) -> None:
         self.cfg, self.catalog, self.state = cfg, catalog, state
         self.history, self.scores, self.pending = history, scores, pending
         self.flush_every = flush_every
         self.run_id = run_id
+        self.undo = UndoLog(cfg, run_id, "improve", model) if run_id else None
         self.pending_history: list[tuple[str, HistoryEvent]] = []
         self.baselines: dict[tuple[str, str], dict[str, str | None]] = {}
         self.dirty_score_locales: set[str] = set()
@@ -470,7 +470,7 @@ class _Flusher:
             use_journal=True,
             history_compact_every=self.flush_every,
             baselines=self.baselines,
-            run_id=self.run_id,
+            run_id=self.run_id, undo=self.undo,
         )
         skipped = [*outcome.skipped_external, *outcome.refused_keys]
         self.skipped_external_at_flush += len(skipped)
@@ -622,7 +622,9 @@ def _score_candidates(
             offset += 1
             baseline = prev_quality.score
             baseline_dims = prev_quality.dimensions
-            if back_translate:
+            stored = scores.get(locale, ns, key)
+            judged = isinstance(stored, dict) and stored.get("scorer") == "lqs" and score_matches_text(stored, prev)
+            if back_translate and not (judged and prev_quality.scorer != "lqs"):  # a judge's score is the better one
                 scores.record(
                     locale, ns, key,
                     score=baseline, signals=prev_quality.signals, text=prev,
@@ -690,7 +692,7 @@ def _run_improve_locked(
     flush_every = max(1, cfg.history_compact_every)
     fl = _Flusher(
         cfg, catalog, state, history, scores, pending, flush_every,
-        run_id=run_ctx.flush_run_id,
+        run_id=run_ctx.flush_run_id, model=improve_model,
     )
 
     ctx = _ImproveCtx(
@@ -879,7 +881,7 @@ def _finish_improve(ctx: _ImproveCtx, manifest) -> None:
             skipped_recent=result.skipped_recent,
             skipped_external_edit=result.skipped_external_edit,
         )
-        manifest.write(ctx.cfg.state_root())
+        finish_record(ctx.cfg, manifest)
         report_run_summary(manifest)
     except OSError:
         pass

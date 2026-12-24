@@ -109,4 +109,10 @@ response cannot be parsed at all.
 
 **Errors are exceptions, not sentinels.** The pipeline catches `ProviderError`
 and records a skip, keeping the previous translation. Returning `None` or an
-empty string instead would be recorded as a successful empty translation.
+empty string instead would be recorded as a successful empty translation. Raise `OutputLimitError` (a `ProviderError`) when
+the answer was cut off at a length limit: a batch is then split into single texts instead of being given up.
+
+**Paid backends.** Set `self.last_usage` as soon as the answer arrives, before you check it: a refused answer is billed too.
+Callers use `metered_complete` / `metered_complete_many`, never `provider.complete` directly, so every call reaches the
+ledger. For an asynchronous batch service set `batch_api = True` and write a `BatchService` for `providers/batch.py`
+(create, status, rows, recent, cancel); `run_batch` handles waiting, continuing after a restart and partial results (ADR-196).

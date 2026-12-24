@@ -71,3 +71,18 @@ def test_legacy_hash_is_upgraded_on_login(tmp_path) -> None:
     fresh = AccountStore(tmp_path)
     assert fresh.authenticate("alice", "password-1") is not None
     assert json.loads((tmp_path / "users.json").read_text())["users"][0]["password_hash"].startswith("scrypt2$")
+
+
+def test_an_unknown_user_still_pays_for_a_full_password_check(tmp_path, monkeypatch) -> None:
+    """The stand-in hash is written out (nothing is hashed at import) and costs the same as a real one."""
+    store = _store(tmp_path)
+    store.register("alice", "password-1")
+    kind, salt, digest = store.find_by_username("alice").password_hash.split("$")
+    dummy = AccountStore._DUMMY_HASH.split("$")
+    assert dummy[0] == kind and len(dummy[1]) == len(salt) and len(dummy[2]) == len(digest)
+    calls = []
+    real = acc.hashlib.scrypt
+    monkeypatch.setattr(acc.hashlib, "scrypt", lambda *a, **k: calls.append(k["n"]) or real(*a, **k))
+    assert store.authenticate("nobody", "password-1") is None
+    assert store.authenticate("alice", "wrong") is None
+    assert len(calls) == 2 and calls[0] == calls[1]

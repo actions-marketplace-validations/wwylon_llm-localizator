@@ -46,6 +46,7 @@ def test_pack_is_not_older_than_the_ui_catalogues(locale: str) -> None:
     assert packed == current, "rebuild: python scripts/build_demo_pack.py"
 
 
+@pytest.mark.slow
 def test_demo_is_seeded_once_and_reset_restores_it(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("LLM_LOCALIZE_HOME", str(tmp_path / "home"))
     config = seed_demo()

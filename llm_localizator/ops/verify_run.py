@@ -19,7 +19,7 @@ def op_verify_run(req: VerifyRequest) -> OpResult:
             only=req.only, skip=req.skip, locales=req.locales,
         )
     except ValueError as exc:
-        return OpResult(ok=False, exit_code=64, command="verify", summary=str(exc), lines=[str(exc)])
+        return OpResult.fail("verify", str(exc), exit_code=64, lines=[str(exc)])
     code = exit_code_for(results)
     lines = [
         f"{r.stage} {r.title}: {r.verdict}" + (f" - {r.notes[0].splitlines()[0]}" if r.notes else "")

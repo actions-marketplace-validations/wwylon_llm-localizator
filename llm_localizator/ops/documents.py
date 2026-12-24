@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 from ..catalog.io import atomic_write_text, read_json
+from ..catalog.mutation_lock import project_mutation_lock
 from ..pipeline.documents import translate_document
 from ..projects import ProjectConfig
 from ..projects.taskqueue import TaskqueueNotFound, submit, tq_available
@@ -148,19 +149,14 @@ def execute_documents(
 
     for locale in locales:
         state_path = _state_path(cfg, doc_dir, locale)
-        state = read_json(state_path) if state_path.exists() else {}
-        if not isinstance(state, dict):
-            state = {}
         for doc in docs:
             source = resolve_document_path(source_dir, doc)
             if source is None:
                 _line(f"  skip {locale}/{doc}: no source under {source_dir}")
                 continue
             target = doc_dir / locale / f"{doc}{source.suffix.lower()}"
-            doc_state = state.setdefault(doc, {})
-            if not isinstance(doc_state, dict):
-                doc_state = {}
-                state[doc] = doc_state
+            before = _doc_state(state_path, doc)
+            doc_state = dict(before)
             result = translate_document(
                 source, target, locale, provider,
                 model=resolved_model or cfg.model_for(locale),
@@ -170,7 +166,10 @@ def execute_documents(
                 dry_run=dry_run,
                 project=cfg,
             )
-            status = "ok" if result.ok else f"FAILED ({result.failed})"
+            if not dry_run:
+                _save_doc_state(cfg, state_path, doc, before, doc_state)
+            status = "ok" if result.ok else (
+                "NOT WRITTEN (edited during the run)" if result.changed else f"FAILED ({result.failed})")
             _line(
                 f"  {locale}/{doc}: {result.translated} translated, "
                 f"{result.reused} reused — {status}"
@@ -178,12 +177,6 @@ def execute_documents(
             translated += int(result.translated or 0)
             if not result.ok:
                 failures += 1
-        if not dry_run:
-            state_path.parent.mkdir(parents=True, exist_ok=True)
-            atomic_write_text(
-                state_path,
-                json.dumps(state, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
-            )
 
     if dry_run:
         _line("(100%) Dry run — nothing written.")
@@ -210,27 +203,46 @@ def execute_documents(
     )
 
 
+def _read_state(path: Path) -> dict:
+    state = read_json(path) if path.exists() else {}
+    return state if isinstance(state, dict) else {}
+
+
+def _doc_state(path: Path, doc: str) -> dict:
+    found = _read_state(path).get(doc)
+    return found if isinstance(found, dict) else {}
+
+
+def _save_doc_state(cfg: ProjectConfig, path: Path, doc: str, before: dict, after: dict) -> None:
+    """Write one document's records into the file as it is now: a section saved in the editor meanwhile stays."""
+    with project_mutation_lock(cfg):
+        state = _read_state(path)
+        now = state.get(doc)
+        merged = dict(now) if isinstance(now, dict) else {}
+        for key in set(before) | set(after):
+            if merged.get(key) != before.get(key):
+                continue  # someone else changed this record during the run
+            if key in after:
+                merged[key] = after[key]
+            else:
+                merged.pop(key, None)
+        state[doc] = merged
+        path.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write_text(path, json.dumps(state, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
+
+
 def op_documents(cfg: ProjectConfig, req: DocumentsRequest, *, report=None) -> OpResult:
     doc_dir = _documents_dir(cfg, req.doc_dir)
     if not doc_dir.is_dir():
-        return OpResult(
-            ok=False,
-            exit_code=64,
-            command="documents",
-            summary=f"no document directory at {doc_dir}",
-            lines=["Set [documents] dir or pass doc_dir."],
+        return OpResult.fail(
+            "documents", f"no document directory at {doc_dir}",
+            exit_code=64, lines=["Set [documents] dir or pass doc_dir."],
         )
 
     source_dir = doc_dir / cfg.source_locale
     docs = [req.doc] if req.doc else document_ids(source_dir)
     if not docs:
-        return OpResult(
-            ok=False,
-            exit_code=64,
-            command="documents",
-            summary=f"no .md/.html documents under {source_dir}",
-            lines=[],
-        )
+        return OpResult.fail("documents", f"no .md/.html documents under {source_dir}", exit_code=64, lines=[])
 
     locales = list(req.locales) if req.locales else list(cfg.active_targets())
     texts = document_source_texts(cfg, doc_dir, docs)
@@ -308,10 +320,7 @@ def _documents_body(
                 data={"documents": docs, "locales": locales, "submitted": outcome.ok},
             )
         except TaskqueueNotFound as exc:
-            return OpResult(
-                ok=False, exit_code=1, command="documents",
-                summary=str(exc), lines=lines,
-            )
+            return OpResult.fail("documents", str(exc), lines=lines)
 
     # Preview listing only when dry-run and not executing inline.
     if req.dry_run and not bool(getattr(req, "inline", False)):

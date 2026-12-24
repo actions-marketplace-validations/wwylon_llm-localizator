@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from typing import Any, NamedTuple
 
 Reporter = Callable[[str], None]
 
-from ..catalog import Catalog, StateStore, needs_translation
-from ..catalog.state import is_locked, state_key, is_verified, translation_status
+from ..catalog import Catalog, StateStore
+from ..catalog.state import state_key, translation_status
 from ..core.icu import needs_icu_decomposition
 from ..core.standards import get_standard, uses_icu
 from ..projects import (
@@ -15,7 +16,7 @@ from ..projects import (
     ProjectConfig,
 )
 from ._shared import WorkItem
-from .translate_icu import _bill_cloud  # noqa: F401 (re-exported for tests)
+from .decide import DUE, decide
 from .planning import dry_run_messages
 from .translate_process import (  # noqa: F401  (re-exported: tests and ops import them from here)
     ICU_FAILED, _Loc, _append_flag, _dual_candidate, _process_translation, _split_blocked, _try_glossary_answer,
@@ -55,6 +56,42 @@ def word_count(text: str) -> int:
     return len(text.split())
 
 
+class Spot(NamedTuple):
+    """One text in one language, as the files and the state have it."""
+
+    namespace: str
+    locale: str
+    key: str
+    source: Any
+    raw: Any
+    entry: dict | None
+
+
+def iter_decisions(
+    cfg: ProjectConfig, catalog: Catalog, state: StateStore, *, locales: list[str], namespaces: list[str],
+    force: bool = False, only_keys: dict[str, set[str]] | None = None, skip_unrecorded: bool = True,
+) -> Iterator[tuple[str, Spot]]:
+    """Every text with the code of :func:`decide`, in the order a run works."""
+    notes = ContextNotes(cfg.context_dir)
+    for ns in namespaces:
+        source = catalog.load(cfg.source_locale, ns)
+        for locale in locales:
+            target = catalog.load(locale, ns)
+            allowed = only_keys.get(locale, set()) if only_keys is not None else None
+            for key, value in source.items():
+                spot = Spot(ns, locale, key, value, target.get(key), state.entry(locale, ns, key))
+                yield decide(
+                    cfg, notes, ns, key, value, spot.raw, spot.entry, force=force, skip_unrecorded=skip_unrecorded,
+                    named=None if allowed is None else state_key(ns, key) in allowed,
+                ), spot
+
+
+def work_item(spot: Spot) -> WorkItem:
+    current = spot.raw if isinstance(spot.raw, str) else ""
+    status = translation_status(spot.source, current if spot.raw is not None else None, spot.entry)
+    return WorkItem(spot.namespace, spot.locale, spot.key, spot.source, current, status)
+
+
 def collect_work(
     cfg: ProjectConfig,
     catalog: Catalog,
@@ -79,59 +116,14 @@ def collect_work(
     ``unrecorded`` is given those items are appended to it. ``force``, naming the key
     (``only_keys``) or ``skip_unrecorded=False`` retranslates them.
     """
-    from .tiers import TIER_HUMAN, tier_for
-
     work: list[WorkItem] = []
-    notes = ContextNotes(cfg.context_dir)
-    for ns in namespaces:
-        source = catalog.load(cfg.source_locale, ns)
-        for locale in locales:
-            target = catalog.load(locale, ns)
-            allowed = only_keys.get(locale, set()) if only_keys is not None else None
-            for key, value in source.items():
-                if cfg.is_skipped(ns, key, value if isinstance(value, str) else None) or not isinstance(value, str) or not value.strip():
-                    continue
-                raw_current = target.get(key)
-                current = raw_current if isinstance(raw_current, str) else ""
-                entry = state.entry(locale, ns, key)
-                status = translation_status(
-                    value,
-                    current if raw_current is not None else None,
-                    entry,
-                )
-                item = WorkItem(ns, locale, key, value, current, status)
-                if tier_for(cfg, notes, ns, key) == TIER_HUMAN:
-                    if (
-                        held is not None
-                        and not is_locked(entry)
-                        and not is_verified(entry)
-                        and needs_translation(value, entry, force, **notes.stale_args(ns, key))
-                    ):
-                        held.append(item)
-                    continue
-                if allowed is None and cfg.is_request_only(ns, key):
-                    continue  # ADR-104: only translated when the key is named explicitly
-                if allowed is not None:
-                    if state_key(ns, key) in allowed:
-                        if is_locked(entry):
-                            continue
-                        if not force and is_verified(entry):
-                            continue
-                        work.append(item)
-                    continue
-                if is_locked(entry):
-                    continue
-                if not force and is_verified(entry):
-                    continue
-                if (
-                    skip_unrecorded and not force and entry is None
-                    and current.strip() and current != value
-                ):
-                    if unrecorded is not None:
-                        unrecorded.append(item)
-                    continue
-                if needs_translation(value, entry, force, **notes.stale_args(ns, key)):
-                    work.append(item)
+    for why, spot in iter_decisions(
+        cfg, catalog, state, locales=locales, namespaces=namespaces, force=force, only_keys=only_keys,
+        skip_unrecorded=skip_unrecorded,
+    ):
+        into = work if why in DUE else held if why == "person_due" else unrecorded if why == "unrecorded" else None
+        if into is not None:
+            into.append(work_item(spot))
     return work
 
 

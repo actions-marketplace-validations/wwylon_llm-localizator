@@ -18,6 +18,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
+from ..core.provider_kinds import CLOUD_KINDS
 from ..catalog import catalog_for
 from ..catalog.io import read_json
 from ..core.cldr import language_name
@@ -115,7 +116,7 @@ def ollama_state(url: str) -> tuple[bool, list[str]]:
         with urllib.request.urlopen(f"{url.rstrip('/')}/api/tags", timeout=3) as resp:
             data = json.loads(resp.read())
         return True, [str(m.get("name", "")) for m in data.get("models", [])]
-    except Exception:
+    except Exception:  # noqa: BLE001
         return False, []
 
 
@@ -137,7 +138,7 @@ def run_smoke_test(cfg: ProjectConfig, model: str | None = None) -> tuple[bool, 
     Uses the configured model unless ``model`` names another one to try.
     """
     from ..catalog.io import atomic_write_text
-    from ..providers import CompletionRequest, ProviderError, build_provider
+    from ..providers import CompletionRequest, ProviderError, build_provider, metered_complete
 
     locale = (cfg.active_targets() or cfg.targets or [""])[0]
     if model is None:
@@ -148,7 +149,7 @@ def run_smoke_test(cfg: ProjectConfig, model: str | None = None) -> tuple[bool, 
     language = language_name(locale) if locale else "French"
     try:
         provider = build_provider(cfg.provider, kind=cfg.provider_kind_for(locale) if locale else None)
-        answer = provider.complete(CompletionRequest(
+        answer = metered_complete(cfg, provider, locale, CompletionRequest(
             prompt=(
                 f"Translate this UI string to {language}. "
                 f"Output ONLY the translation.\n\n{_SMOKE_TEXT}"
@@ -272,7 +273,7 @@ def _step_project(root: Path, cfg: ProjectConfig | None) -> GuideStep:
         )
     try:
         namespaces, keys = _catalog_counts(cfg)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         detail = f"Config found but the catalogue could not be read: {exc}"
         return _gs(
             "project", title, "todo", detail,
@@ -553,7 +554,7 @@ def _step_model(
         if rows is None:
             _catalog, rows = _status_rows(cfg)
         already_translated = any(row.translated > 0 for row in rows)
-    except Exception:
+    except Exception:  # noqa: BLE001
         already_translated = False
     marker = _read_smoke(cfg)
     if already_translated or (marker.get("ok") and marker.get("model") == model):
@@ -583,7 +584,7 @@ def _step_translate(cfg: ProjectConfig | None, *, rows=None) -> GuideStep:
     try:
         if rows is None:
             _catalog, rows = _status_rows(cfg)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         return _gs(
             "translate", title, "todo",
             f"Could not read status: {exc}",
@@ -623,7 +624,7 @@ def _step_translate(cfg: ProjectConfig | None, *, rows=None) -> GuideStep:
             cli="llm-localizator export --format xlsx",
             web="/app/editor",
         )
-    if approach == "cloud" or cfg.provider.kind in ("anthropic", "openai", "deepseek", "deepl", "openai_compat"):
+    if approach == "cloud" or cfg.provider.kind in CLOUD_KINDS:
         return _gs(
             "translate", title, "todo",
             f"{pending} string(s) still need translating ({summary}). Check the price with "
@@ -635,7 +636,7 @@ def _step_translate(cfg: ProjectConfig | None, *, rows=None) -> GuideStep:
     try:
         from ..projects.taskqueue import tq_available
         prefer_queue = tq_available()
-    except Exception:
+    except Exception:  # noqa: BLE001
         prefer_queue = False
     translate_cli = (
         "llm-localizator translate"
@@ -740,7 +741,7 @@ def _step_agent_review(cfg: ProjectConfig | None) -> GuideStep | None:
     title = "Approve agent edits"
     try:
         pending = _pending_agent_keys(cfg)
-    except Exception:
+    except Exception:  # noqa: BLE001
         pending = 0
     gated = "agent" in (cfg.review_require_approval_for or ())
     if pending:
@@ -793,7 +794,7 @@ def build_guide(
     if cfg is not None and cfg.targets:
         try:
             _catalog, rows = _status_rows(cfg, catalog=catalog, status_rows=status_rows)
-        except Exception:
+        except Exception:  # noqa: BLE001
             rows = None
     steps = [
         _step_environment(cfg, req),
