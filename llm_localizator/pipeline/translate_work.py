@@ -134,13 +134,18 @@ def missing_keys(
     locales: list[str],
     namespaces: list[str],
 ) -> dict[str, set[str]]:
-    """Per locale, the keys whose target value is absent or empty (``--only-missing``).
+    """Per locale, the keys without a translation (``--only-missing``): absent, empty, or still the source text
+    with no record of a translation.
+
+    Every write fills the gaps of a file with the source text, so a run that stops early leaves such copies behind.
+    ``status`` and a broad run count them as missing too. A text a person or a run recorded as equal stays.
 
     Same shape as ``only_keys``. Keys the source itself leaves empty or the
     project skips are not gaps.
     """
     from ..catalog.state import state_key
 
+    state = StateStore(cfg.state_dir)
     out: dict[str, set[str]] = {}
     for ns in namespaces:
         source = catalog.load(cfg.source_locale, ns)
@@ -152,7 +157,8 @@ def missing_keys(
                 if cfg.is_skipped(ns, key, value):
                     continue
                 current = target.get(key)
-                if not isinstance(current, str) or not current.strip():
+                empty = not isinstance(current, str) or not current.strip()
+                if empty or (current == value and state.entry(locale, ns, key) is None):
                     out.setdefault(locale, set()).add(state_key(ns, key))
     return out
 

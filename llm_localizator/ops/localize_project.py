@@ -94,7 +94,7 @@ def op_localize_project(cfg: ProjectConfig, req: LocalizeProjectRequest) -> OpRe
 
     # 2. Gaps per locale.
     lines.append("")
-    lines.append("2. Keys to translate (absent or empty in the target; existing translations are never touched)")
+    lines.append("2. Keys to translate (absent, empty or still the source text; existing translations are never touched)")
     namespaces = cfg.namespaces_for(catalog)
     gaps = missing_keys(cfg, catalog, locales=locales, namespaces=namespaces) if locales else {}
     counts = {loc: len(gaps.get(loc, ())) for loc in locales}

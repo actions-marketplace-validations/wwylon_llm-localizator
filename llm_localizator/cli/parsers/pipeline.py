@@ -46,7 +46,7 @@ def _add_translate_run_translate(sub: argparse._SubParsersAction) -> None:
         )
         t.add_argument(
             "--only-missing", action="store_true",
-            help="Only keys whose target value is absent or empty; existing translations are never touched",
+            help="Only keys without a translation (absent, empty or still the source text); existing translations are never touched",
         )
         t.add_argument(
             "--sync", action="store_true",

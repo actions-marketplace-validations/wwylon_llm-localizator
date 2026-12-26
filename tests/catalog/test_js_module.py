@@ -123,3 +123,48 @@ def test_registered_as_a_format_name(tmp_path: Path) -> None:
     cat = build_catalog("js-module", tmp_path, "web/locales/{locale}.js", "en")
     assert isinstance(cat, JsModuleCatalog)
     assert cat.namespaces() == [""]
+
+
+SOURCE_SHAPES = """export default {
+  save: "Save",
+  n: (n) => `${n} cards`,
+  one: n => `${n} left`,
+  hud: { bone: "Bone", count: (n, m) => `${n} of ${m}`, deep: { a: "A" } },
+  days: ["M", "T"],
+};
+"""
+
+
+def _pair(tmp_path: Path, target: str | None) -> JsModuleCatalog:
+    (tmp_path / "en.js").write_text(SOURCE_SHAPES, encoding="utf-8")
+    if target is not None:
+        (tmp_path / "xx.js").write_text(target, encoding="utf-8")
+    return JsModuleCatalog(tmp_path, "{locale}.js", "en")
+
+
+@pytest.mark.parametrize("target", [None, "export default {\n};\n", "export default {\n  hud: { bone: \"K\" },\n  days: [\"P\"],\n};\n"])
+def test_new_entries_get_the_shape_of_the_source(tmp_path: Path, target: str | None) -> None:
+    """med_quiz 2026-12-22 (F-025): 109 of 109 new function texts were written as strings."""
+    cat = _pair(tmp_path, target)
+    cat.write("xx", None, {"n": "{n} kart", "hud.count": "{n} z {m}", "days.1": "W"})
+    text = (tmp_path / "xx.js").read_text(encoding="utf-8")
+    assert "n: (n) => `${n} kart`," in text
+    assert "one: n => `${n} left`," in text  # not translated yet: the source text, still a function
+    assert "count: (n, m) => `${n} z ${m}`" in text
+    assert '"hud.' not in text and '"days.' not in text  # nested stays nested
+    assert set(cat.load("xx")) == set(cat.load("en"))
+    assert cat.load("xx")["days.1"] == "W"
+
+
+def test_a_function_stored_as_a_string_is_repaired(tmp_path: Path) -> None:
+    cat = _pair(tmp_path, 'export default {\n  save: "Zapisz",\n  n: "{n} kart",\n};\n')
+    cat.write("xx", None, {})
+    text = (tmp_path / "xx.js").read_text(encoding="utf-8")
+    assert "n: (n) => `${n} kart`," in text
+    assert 'save: "Zapisz",' in text
+
+
+def test_a_new_function_text_that_cannot_be_a_template_keeps_the_source_function(tmp_path: Path) -> None:
+    cat = _pair(tmp_path, None)
+    cat.write("xx", None, {"n": "{other} kart"})
+    assert "n: (n) => `${n} cards`," in (tmp_path / "xx.js").read_text(encoding="utf-8")

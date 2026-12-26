@@ -5,6 +5,8 @@ from __future__ import annotations
 import argparse
 import json
 
+import pytest
+
 from llm_localizator.catalog import StateStore
 from llm_localizator.cli.cmd_translate import keys_from_args, read_keys_file
 from llm_localizator.pipeline.translate import collect_work, missing_keys, run_translation
@@ -70,10 +72,10 @@ def test_broad_run_keeps_existing_translation(project_root, make_config, make_ca
     assert any("left as is" in line for line in lines)
 
 
-def test_missing_keys_are_absent_or_empty_only(project_root, make_config, make_catalog) -> None:
+def test_missing_keys_are_absent_empty_or_an_unrecorded_copy_of_the_source(project_root, make_config, make_catalog) -> None:
     cfg, catalog = _project(project_root, make_config, make_catalog)
     gaps = missing_keys(cfg, catalog, locales=["pl"], namespaces=["app"])
-    assert {k.split(".")[-1] for k in gaps["pl"]} == {"b", "d"}
+    assert {k.split(".")[-1] for k in gaps["pl"]} == {"b", "c", "d"}
 
 
 def test_only_missing_run_touches_only_gaps(project_root, make_config, make_catalog, silent) -> None:
@@ -81,10 +83,43 @@ def test_only_missing_run_touches_only_gaps(project_root, make_config, make_cata
     result = run_translation(
         cfg, catalog, NullProvider(handler=tagged), locales=["pl"], only_missing=True, report=silent,
     )
-    assert result.written == 2
+    assert result.written == 3
     target = json.loads((project_root / "messages" / "pl" / "app.json").read_text(encoding="utf-8"))
     assert target["a"] == "Alfa"
-    assert target["c"] == "Gamma"  # same as source, but present: not a gap
+    assert target["c"].startswith("[xx]")  # a copy of the source without a record is a gap, as in `status`
+
+
+def test_only_missing_finishes_a_stopped_run(project_root, make_config, make_catalog, silent) -> None:
+    """Every write fills the file with the source text; the next run must not take that for a translation."""
+    setup_project(project_root, {f"k{i}": f"Text {i}" for i in range(60)}, existing={})
+    cfg = make_config(project_root)
+    calls: list[int] = []
+
+    def stops(request):
+        calls.append(1)
+        if len(calls) > 45:
+            raise KeyboardInterrupt
+        return tagged(request)
+
+    with pytest.raises(KeyboardInterrupt):
+        run_translation(cfg, make_catalog(cfg), NullProvider(handler=stops), locales=["pl"], batch_size=1,
+                        only_missing=True, report=silent)
+    path = project_root / "messages" / "pl" / "app.json"
+    left = [v for v in json.loads(path.read_text(encoding="utf-8")).values() if v.startswith("Text")]
+    assert 0 < len(left) < 60
+    result = run_translation(cfg, make_catalog(cfg), NullProvider(handler=tagged), locales=["pl"],
+                             only_missing=True, report=silent)
+    assert result.written == len(left)
+    assert all(v.startswith("[xx]") for v in json.loads(path.read_text(encoding="utf-8")).values())
+
+
+def test_only_missing_keeps_a_recorded_copy_of_the_source(project_root, make_config, make_catalog) -> None:
+    cfg, catalog = _project(project_root, make_config, make_catalog)
+    state = StateStore(cfg.state_dir)
+    state.record("pl", "app", "c", {"value": "Gamma"})
+    state.save("pl")
+    gaps = missing_keys(cfg, catalog, locales=["pl"], namespaces=["app"])
+    assert {k.split(".")[-1] for k in gaps["pl"]} == {"b", "d"}
 
 
 def test_only_missing_with_nothing_missing_is_a_no_op(

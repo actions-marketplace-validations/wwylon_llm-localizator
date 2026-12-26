@@ -3,8 +3,8 @@ class LlmLocalizator < Formula
 
   desc "Local-LLM localisation: translate, validate and scan message catalogues"
   homepage "https://github.com/wwylon/llm-localizator"
-  url "https://files.pythonhosted.org/packages/1e/03/3c54326a4a317e9dc91ce33e2ef5147184fb03d25409aec3b672d5ac1cc3/llm_localizator-0.6.13.tar.gz"
-  sha256 "55e55151fe9e9f67511e3885d4ae4ade099bdd635e981fb2175c6445e8614e8d"
+  url "https://files.pythonhosted.org/packages/e8/e7/f5af5711a3d1415ed15d2e0f7ecac78c4bcf76eb226d3bb706def4c016c0/llm_localizator-0.6.14.tar.gz"
+  sha256 "be28e440609740874f8a9949234899d357325ed3e92e897b6f8615390b82e4df"
   license "MIT"
 
   depends_on "python@3.12"

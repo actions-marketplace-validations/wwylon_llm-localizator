@@ -885,7 +885,7 @@ what the blueprint invokes — see [taskqueue-integration.md](taskqueue-integrat
 | `--force` | Retranslate keys that are already up to date |
 | `--flagged` | Only keys flagged through the dev overlay |
 | `--sync` | Cloud: one synchronous request per batch instead of Message Batches. Full price, no wait; use for small or urgent runs. Texts in a batch that is still running are paid a second time |
-| `--only-missing` | Only keys whose target value is absent or empty. Existing translations are never touched |
+| `--only-missing` | Only keys without a translation: absent, empty, or still the source text with no record of a translation (a stopped run leaves those). Existing translations are never touched |
 | `--keys-file PATH` | Explicit keys read from a file (one per line or comma-separated, `#` comments ignored, `-` reads stdin); merged with `--keys`. Use it instead of a very long `--keys` |
 | `--tag TAG` | Only keys whose context note carries this tag; repeat or comma-separate for several (any match). Tags are set in the editor's key panel or as `"tags": ["checkout"]` in the context file, and never make a translation stale ([ADR-75](decisions/ADR-75-tag-runs.md)) |
 | `--dry-run` | Print the work list; call nothing, write nothing |
