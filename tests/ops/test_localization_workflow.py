@@ -41,7 +41,7 @@ def test_localize_project_reports_gaps_and_submits_nothing(project_root, make_co
     cfg, _ = _project(project_root, make_config, make_catalog)
     result = op_localize_project(cfg, LocalizeProjectRequest(locales=["pl"]))
     assert result.ok
-    assert result.data["missing"] == {"pl": 2}  # only absent or empty values
+    assert result.data["missing"] == {"pl": 3}  # absent, empty, and an unrecorded copy of the source
     assert "nothing submitted" in result.summary
     text = "\n".join(result.lines)
     assert "--only-missing" in text and "have text but no state record" in text

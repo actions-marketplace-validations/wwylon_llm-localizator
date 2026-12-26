@@ -6,6 +6,18 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.6.15] - 2026-12-26
+
+### Fixed
+
+- **JavaScript message files: a new text that is a function stays a function.** `(n) => ...` was written as a plain string, so an
+  app that calls it failed. Functions that earlier versions stored as strings are repaired at the next write of that file. A new
+  nested text is now written nested, not as `"a.b"`.
+- **`--only-missing` finishes a run that was stopped.** Such a run leaves the source text in the file for everything it did not
+  reach, and the next run took that for a translation. A text equal to the source, with no record of a translation, now counts as
+  missing, as it already did in `status`. If a text is
+  the same in both languages on purpose, mark it "Keep as-is" in the web app.
+
 ## [0.6.14] - 2026-12-24
 
 ### Added

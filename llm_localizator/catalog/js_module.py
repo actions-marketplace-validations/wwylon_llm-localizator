@@ -13,7 +13,9 @@ What is translatable (flat key -> text):
 
 What is kept as written and never shown to translators: every other expression,
 including plural ternaries inside holes, nested templates and escapes. A removed key
-is dropped on write; a new key is appended as a string.
+is dropped on write. A new key gets the shape it has in the source file: a function stays a
+function, a nested text stays nested. A text that is a function in the source and a plain
+string in the target (written so by versions up to 0.6.14) becomes a function again.
 """
 
 from __future__ import annotations
@@ -338,10 +340,51 @@ def _leaves(node: _Node, prefix: str, out: dict) -> None:
             _leaves(child, f"{prefix}.{key}", out)
 
 
-def _render(node: _Node, messages: FlatMessages, prefix: str, depth: int) -> tuple[str, bool]:
-    """Source for *node* with translatable leaves taken from *messages*; (text, changed)."""
+def _as_function(text: str, params: list[str]) -> str | None:
+    """``(n) => `...` `` for *text*; None when it cannot be written as a template safely."""
+    body = _icu_to_template(text, params)
+    return None if body is None else f"({', '.join(params)}) => `{body}`"
+
+
+def _source_children(source: _Node | None, kind: str) -> dict[str, tuple[str | None, _Node]]:
+    """Entries of the source container by key, when it is a container of the same *kind*."""
+    if source is None or source.kind != kind:
+        return {}
+    return {str(key): (key_raw, child) for key_raw, key, child in source.children}
+
+
+def _new_from_source(
+    wanted: dict[str, tuple[str | None, _Node]], present: set[str], messages: FlatMessages, prefix: str, depth: int,
+) -> tuple[list[tuple[str | None, str]], set[str]]:
+    """Entries the target lacks, in the shape of the source: ``(key_raw, text)`` rows and the leaves they cover."""
+    rows: list[tuple[str | None, str]] = []
+    covered: set[str] = set()
+    for key, (key_raw, child) in wanted.items():
+        if key in present:
+            continue
+        sub = f"{prefix}{key}"
+        leaves: dict = {}
+        _leaves(child, sub, leaves)
+        if not any(k in messages for k in leaves):
+            continue
+        rows.append((key_raw, _render(child, messages, sub, depth)[0]))
+        covered.update(leaves)
+    return rows, covered
+
+
+def _render(
+    node: _Node, messages: FlatMessages, prefix: str, depth: int, source: _Node | None = None,
+) -> tuple[str, bool]:
+    """Text for *node* with translatable leaves taken from *messages*; (text, changed).
+
+    *source* is the same entry in the source file; it gives new and wrongly stored entries their shape.
+    """
     if node.kind == "str":
         new = messages.get(prefix, node.value)
+        if source is not None and source.kind == "fn" and source.text is not None:
+            function = _as_function(new, source.params)
+            if function is not None:
+                return function, True
         if new == node.value:
             return node.raw, False
         return _str_literal(new), True
@@ -349,26 +392,29 @@ def _render(node: _Node, messages: FlatMessages, prefix: str, depth: int) -> tup
         new = messages.get(prefix, node.text)
         if new == node.text:
             return node.raw, False
-        body = _icu_to_template(new, node.params)
-        if body is None:
+        function = _as_function(new, node.params)
+        if function is None:
             return node.raw, False  # a placeholder that cannot be written back: keep the source
-        head = "(" + ", ".join(node.params) + ") => " if node.params else "() => "
-        return f"{head}`{body}`", True
+        return function, True
     if node.kind in ("obj", "arr"):
         leaves: dict = {}
         _leaves(node, prefix, leaves)
         added: list[tuple[str, str]] = []
+        wanted = _source_children(source, node.kind)
+        new_rows, covered = _new_from_source(
+            wanted, {str(key) for _raw, key, _child in node.children}, messages, prefix + ".", depth + 1,
+        )
         if node.kind == "obj":
             children = {str(key): child for _raw, key, child in node.children}
             for full in messages:
-                if not full.startswith(prefix + ".") or full in leaves:
+                if not full.startswith(prefix + ".") or full in leaves or full in covered:
                     continue
                 rest = full[len(prefix) + 1 :]
                 head, dot, _tail = rest.partition(".")
                 if dot and head in children and children[head].kind in ("obj", "arr"):
                     continue  # the nested container takes it
                 added.append((rest, messages[full]))
-        if not any(k in messages for k in leaves) and leaves and not added:
+        if not any(k in messages for k in leaves) and leaves and not added and not new_rows:
             return "", True  # every translatable value of this container was removed
         changed = False
         inner = "  " * (depth + 1)
@@ -380,7 +426,7 @@ def _render(node: _Node, messages: FlatMessages, prefix: str, depth: int) -> tup
             if child_leaves and not any(k in messages for k in child_leaves):
                 changed = True
                 continue
-            text, c = _render(child, messages, sub, depth + 1)
+            text, c = _render(child, messages, sub, depth + 1, wanted.get(str(key), (None, None))[1])
             changed = changed or c
             for comment in node.comments[idx] if idx < len(node.comments) else []:
                 lines.append(inner + comment)
@@ -388,6 +434,9 @@ def _render(node: _Node, messages: FlatMessages, prefix: str, depth: int) -> tup
                 lines.append(f"{inner}{key_raw}: {text},")
             else:
                 lines.append(f"{inner}{text},")
+        for new_raw, text in new_rows:
+            changed = True
+            lines.append(f"{inner}{new_raw}: {text}," if node.kind == "obj" else f"{inner}{text},")
         for rest, value in added:
             changed = True
             lines.append(f"{inner}{_key_raw(rest)}: {_str_literal(value)},")
@@ -420,6 +469,13 @@ class JsModuleCatalog(Catalog):
             _leaves(node, str(key), out)
         return out
 
+    def _source_root(self, locale: str, namespace: str | None) -> _Node | None:
+        """The parsed source file, for the shape of entries the target lacks; None when there is none to read."""
+        path = self.path_for(self.source_locale, namespace)
+        if locale == self.source_locale or not path.is_file():
+            return None
+        return _Parser(path.read_text(encoding="utf-8-sig")).parse_module()[1]
+
     def save(self, locale: str, namespace: str | None, messages: FlatMessages) -> None:
         path = self.path_for(locale, namespace)
         text = path.read_text(encoding="utf-8-sig") if path.is_file() else ""
@@ -430,6 +486,7 @@ class JsModuleCatalog(Catalog):
                 warn_comments_lost(path, "js-module", lambda _t: False)
         else:
             header, root = "", _Node("obj", "", children=[])
+        shapes = _source_children(self._source_root(locale, namespace), "obj")
         lines: list[str] = []
         known: set[str] = set()
         for idx, (key_raw, key, node) in enumerate(root.children):
@@ -437,7 +494,8 @@ class JsModuleCatalog(Catalog):
             leaves: dict = {}
             _leaves(node, top, leaves)
             known.update(leaves)
-            grows = node.kind == "obj" and any(
+            source = shapes.get(top, (None, None))[1]
+            grows = (node.kind == "obj" or (node.kind == "arr" and source is not None and source.kind == "arr")) and any(
                 k.startswith(top + ".") and k not in leaves for k in messages
             )
             if leaves and not grows and not any(k in messages for k in leaves):
@@ -446,8 +504,12 @@ class JsModuleCatalog(Catalog):
                 known.update(k for k in messages if k.startswith(top + "."))
             for comment in root.comments[idx]:
                 lines.append("  " + comment)
-            rendered, _changed = _render(node, messages, top, 1)
+            rendered, _changed = _render(node, messages, top, 1, source)
             lines.append(f"  {key_raw}: {rendered},")
+        present = {str(key) for _raw, key, _node in root.children}
+        new_rows, covered = _new_from_source(shapes, present, messages, "", 1)
+        lines += [f"  {new_raw}: {text}," for new_raw, text in new_rows]
+        known |= covered
         for key, value in messages.items():
             if key in known:
                 continue

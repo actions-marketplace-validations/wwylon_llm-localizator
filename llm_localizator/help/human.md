@@ -166,7 +166,7 @@ Every row goes through the same checks as `set`, stamped as a human edit.
 
 ```yaml
 - uses: actions/checkout@v4
-- uses: wwylon/llm-localizator/.github/actions/check@v0.6.14
+- uses: wwylon/llm-localizator/.github/actions/check@v0.6.15
   with:
     # fail-on-hardcoded: "true"
     # hardcoded-args: "--changed-only --format json"
@@ -177,7 +177,7 @@ Every row goes through the same checks as `set`, stamped as a human edit.
 ```yaml
 repos:
   - repo: https://github.com/wwylon/llm-localizator
-    rev: v0.6.14
+    rev: v0.6.15
     hooks:
       - id: llm-localizator-validate
       # - id: llm-localizator-hardcoded   # --changed-only; needs git
